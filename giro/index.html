@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fai un giro in negozio · La Baronessa</title>
+<meta name="description" content="Entra da La Baronessa senza uscire di casa: tocca un reparto e fai un giro tra frutta, verdura e prodotti pronti. Galatina, via Festa del Lavoro 14.">
+<meta property="og:image" content="media/spaccato.jpg">
+<meta name="theme-color" content="#123f20">
+<link rel="preload" as="image" href="media/spaccato.jpg">
+<style>
+@font-face{font-family:"Bricolage";src:url(../fonts/bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Figtree";src:url(../fonts/figtree-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Figtree";src:url(../fonts/figtree-700.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{--bosco:#123f20;--foglia:#1e6b34;--lime:#94c11f;--latte:#fafbf5;--cachi:#f07a2b;--ar:calc(1536/2752)}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bosco);color:var(--latte);font-family:"Figtree",system-ui,sans-serif;overflow:hidden}
+body{display:grid;place-items:center}
+.sfondo{position:fixed;inset:-40px;background:url(media/spaccato.jpg) center/cover;filter:blur(40px) brightness(.45) saturate(1.2);transform:scale(1.1)}
+.palco{position:relative;height:100svh;width:min(100vw,calc(100svh * var(--ar)));overflow:hidden;overflow:clip;background:radial-gradient(120% 80% at 50% 45%,#1e6b34,#123f20 70%);box-shadow:0 0 120px rgba(0,0,0,.6)}
+@media (min-aspect-ratio:1/1){.palco{border-radius:28px;height:94svh;width:calc(94svh * var(--ar))}}
+.strato{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity .9s ease}
+.nascosto{opacity:0;pointer-events:none}
+#base{animation:galleggia 7s ease-in-out infinite}
+@keyframes galleggia{50%{transform:translateY(-1.2%) scale(1.01)}}
+#dett.attivo{animation:avvicina 14s ease-out forwards}
+@keyframes avvicina{from{transform:scale(1.04)}to{transform:scale(1.14)}}
+.testa{position:absolute;top:0;left:0;right:0;padding:calc(22px + env(safe-area-inset-top)) 22px 0;text-align:center;transition:opacity .5s,transform .5s}
+.testa small{display:inline-block;font-weight:700;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--lime)}
+.testa h1{font-family:"Bricolage",sans-serif;font-weight:700;font-size:clamp(30px,8.5vw,44px);line-height:1;margin-top:8px;letter-spacing:-.02em}
+.testa p{margin-top:10px;font-size:15px;opacity:.8}
+.punti .p{position:absolute;transform:translate(-50%,-50%);border:0;background:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;font:700 13px "Figtree",sans-serif}
+.punti .p i{position:relative;width:18px;height:18px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 4px rgba(148,193,31,.35),0 4px 14px rgba(0,0,0,.5)}
+.punti .p i::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--lime);animation:onda 2.2s ease-out infinite}
+.punti .p:nth-child(2) i::after{animation-delay:.5s}.punti .p:nth-child(3) i::after{animation-delay:1s}.punti .p:nth-child(4) i::after{animation-delay:1.5s}
+@keyframes onda{to{transform:scale(2.6);opacity:0}}
+.punti .p span{background:rgba(18,63,32,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:6px 11px;border-radius:99px;white-space:nowrap;border:1px solid rgba(255,255,255,.15)}
+.punti .p:hover i,.punti .p:focus-visible i{background:#fff}
+.piede{position:absolute;left:0;right:0;bottom:0;padding:0 22px calc(20px + env(safe-area-inset-bottom));text-align:center;font-size:13px;opacity:.75;transition:opacity .5s}
+.via .testa{opacity:0;transform:translateY(-12px);pointer-events:none}.via .punti,.via .piede{opacity:0;pointer-events:none}
+.punti{transition:opacity .4s}
+.scheda{position:absolute;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));padding:20px 20px 18px;border-radius:24px;background:rgba(18,63,32,.78);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 20px 50px rgba(0,0,0,.45);transform:translateY(120%);visibility:hidden;transition:transform .7s cubic-bezier(.2,.9,.25,1),visibility 0s .7s}
+.scheda.su{transform:none;visibility:visible;transition:transform .7s cubic-bezier(.2,.9,.25,1)}
+.scheda small{font-weight:700;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--lime)}
+.scheda h2{font-family:"Bricolage",sans-serif;font-size:30px;line-height:1.05;margin:6px 0 8px;letter-spacing:-.02em}
+.scheda p{font-size:15px;line-height:1.45;opacity:.9}
+.azioni{display:flex;gap:10px;margin-top:16px}
+.btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:50px;border-radius:99px;font:700 15px "Figtree",sans-serif;text-decoration:none;border:0;cursor:pointer}
+.btn-lime{background:var(--lime);color:var(--bosco)}
+.btn-vetro{flex:0 0 auto;padding:0 18px;background:rgba(255,255,255,.12);color:var(--latte);border:1px solid rgba(255,255,255,.2)}
+.altri{display:flex;gap:8px;margin-top:14px;overflow-x:auto;scrollbar-width:none}
+.altri button{flex:0 0 auto;padding:8px 13px;border-radius:99px;background:none;color:var(--latte);border:1px solid rgba(255,255,255,.25);font:500 13px "Figtree",sans-serif;cursor:pointer}
+.carica{position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px;border-radius:50%;border:3px solid rgba(255,255,255,.2);border-top-color:var(--lime);animation:gira .8s linear infinite;opacity:0;transition:opacity .3s;pointer-events:none}
+.carica.vis{opacity:1}@keyframes gira{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#base,#dett.attivo,.punti .p i::after{animation:none}}
+</style>
+</head>
+<body>
+<div class="sfondo" aria-hidden="true"></div>
+<main class="palco" id="palco">
+  <img class="strato" id="base" src="media/spaccato.jpg" alt="Il negozio La Baronessa visto dall'alto, come un plastico">
+  <img class="strato nascosto" id="fine" alt="">
+  <video class="strato nascosto" id="v" muted playsinline preload="auto"></video>
+  <img class="strato nascosto" id="dett" alt="">
+  <div class="carica" id="carica"></div>
+
+  <header class="testa">
+    <small>La Baronessa · Galatina</small>
+    <h1>Fai un giro<br>in negozio</h1>
+    <p>Tocca un reparto per entrare</p>
+  </header>
+
+  <nav class="punti" id="punti" aria-label="Reparti">
+    <button class="p" data-r="bancone" style="left:43%;top:44.5%"><i></i><span>Il bancone</span></button>
+    <button class="p" data-r="frigo" style="left:76%;top:45%"><i></i><span>Frigoriferi</span></button>
+    <button class="p" data-r="verdura" style="left:74%;top:59.5%"><i></i><span>Verdura</span></button>
+    <button class="p" data-r="frutta" style="left:31%;top:63%"><i></i><span>Frutta</span></button>
+  </nav>
+
+  <p class="piede">Via Festa del Lavoro 14, Galatina · consegna a domicilio</p>
+
+  <section class="scheda" id="scheda" aria-live="polite">
+    <small id="s-sopra"></small>
+    <h2 id="s-titolo"></h2>
+    <p id="s-testo"></p>
+    <div class="azioni">
+      <button class="btn btn-vetro" id="indietro" aria-label="Torna al negozio">&larr; Negozio</button>
+      <a class="btn btn-lime" id="ordina" href="#" rel="noopener">Ordina su WhatsApp</a>
+    </div>
+    <div class="altri" id="altri"></div>
+  </section>
+</main>
+
+<script>
+const REPARTI = {
+  frutta:  {sopra:"Reparto", titolo:"Frutta di stagione", cat:"Frutta", testo:"Agrumi, mele, kiwi, cachi e uva, scelti ogni mattina e sistemati nelle cassette."},
+  verdura: {sopra:"Reparto", titolo:"Verdura fresca", cat:"Verdura", testo:"Finocchi, insalate, porri, peperoni e pomodori: quello che la stagione offre, ogni giorno."},
+  frigo:   {sopra:"Pronti da gustare", titolo:"I frigoriferi", cat:"Laboratorio (pronti)", testo:"Prodotti puliti e tagliati ogni mattina nel nostro laboratorio, pronti per la tavola."},
+  bancone: {sopra:"Benvenuto", titolo:"Il bancone", testo:"Conserve e prodotti da forno. Da qui partono anche le consegne a domicilio."}
+};
+const WA = "https://wa.me/393427532905?text=";
+const $ = id => document.getElementById(id);
+const palco = $("palco"), base = $("base"), fine = $("fine"), v = $("v"), dett = $("dett"), scheda = $("scheda"), carica = $("carica");
+const calma = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let attuale = null, occupato = false;
+// il carrello (ordina.html) si usa solo se è già pubblicato; altrimenti WhatsApp
+let carrelloOnline = false;
+fetch("../ordina.html", {method: "HEAD"}).then(r => { carrelloOnline = r.ok; }).catch(() => {});
+
+// precarica le clip di andata quando il browser è libero
+const pre = {};
+function precarica(r){ if(pre[r]) return; pre[r] = true;
+  for (const f of ["vai-"+r+".mp4","torna-"+r+".mp4"]) { const l = document.createElement("link"); l.rel="prefetch"; l.href="media/"+f; document.head.appendChild(l); }
+  for (const f of [r+".jpg","fine-"+r+".jpg"]) new Image().src = "media/"+f;
+}
+setTimeout(() => Object.keys(REPARTI).forEach(precarica), 1500);
+
+function mostra(el, si){ el.classList.toggle("nascosto", !si); }
+
+function suona(src){
+  return new Promise(ok => {
+    if (calma) return ok();
+    let finito = false; const fatto = () => { if(!finito){ finito = true; carica.classList.remove("vis"); ok(); } };
+    v.src = src; v.currentTime = 0;
+    v.onended = fatto; v.onerror = fatto;
+    v.onplaying = () => { carica.classList.remove("vis"); mostra(v, true); };
+    const t = setTimeout(() => carica.classList.add("vis"), 350);
+    v.play().then(() => clearTimeout(t)).catch(() => { clearTimeout(t); fatto(); });
+    setTimeout(fatto, 9000); // rete lenta: non resta mai bloccato
+  });
+}
+
+async function entra(r){
+  if (occupato) return; occupato = true; attuale = r;
+  palco.classList.add("via");
+  await suona("media/vai-"+r+".mp4");
+  fine.src = "media/fine-"+r+".jpg"; mostra(fine, true); mostra(base, false);
+  dett.src = "media/"+r+".jpg"; dett.classList.remove("attivo"); void dett.offsetWidth;
+  await dett.decode().catch(()=>{});
+  mostra(dett, true); dett.classList.add("attivo"); mostra(v, false);
+  const d = REPARTI[r];
+  $("s-sopra").textContent = d.sopra; $("s-titolo").textContent = d.titolo; $("s-testo").textContent = d.testo;
+  if (d.cat && carrelloOnline) { $("ordina").href = "../ordina.html?categoria=" + encodeURIComponent(d.cat); $("ordina").textContent = "Scegli e ordina"; }
+  else { $("ordina").href = WA + encodeURIComponent("Buongiorno, ho fatto il giro in negozio sul sito (" + d.titolo.toLowerCase() + "). Vorrei ordinare: "); $("ordina").textContent = "Ordina su WhatsApp"; }
+  $("altri").innerHTML = Object.keys(REPARTI).filter(k => k !== r).map(k => `<button data-r="${k}">${REPARTI[k].titolo}</button>`).join("");
+  scheda.classList.add("su"); occupato = false;
+}
+
+async function esci(poi){
+  if (occupato || !attuale) return; occupato = true;
+  const r = attuale; attuale = null;
+  scheda.classList.remove("su");
+  mostra(fine, true); mostra(dett, false);
+  await new Promise(ok => setTimeout(ok, calma ? 0 : 450));
+  await suona("media/torna-"+r+".mp4");
+  mostra(base, true); mostra(fine, false); mostra(v, false);
+  palco.classList.remove("via"); occupato = false;
+  if (poi) setTimeout(() => entra(poi), 250);
+}
+
+$("punti").addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (b) entra(b.dataset.r); });
+$("punti").addEventListener("pointerover", e => { const b = e.target.closest("[data-r]"); if (b) precarica(b.dataset.r); });
+$("altri").addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (b) esci(b.dataset.r); });
+$("indietro").addEventListener("click", () => esci());
+addEventListener("keydown", e => { if (e.key === "Escape") esci(); });
+</script>
+</body>
+</html>
