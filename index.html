@@ -103,6 +103,9 @@ h2{font-size:clamp(40px,7vw,76px);font-weight:800;color:var(--foglia)}
 .chip{position:absolute;z-index:5;background:#fff;border-radius:16px;padding:10px 14px;text-align:left;box-shadow:0 14px 30px rgba(18,63,32,.14);font-size:14px;color:var(--muto);line-height:1.3}
 .chip b{display:block;font-family:var(--display);font-size:19px;color:var(--foglia)}
 .c1{left:1%;bottom:16%}.c2{right:2%;top:12%}
+.prova{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 8px;margin:14px auto 0;position:relative;z-index:3;font-size:15px;font-weight:700;color:var(--bosco)}
+.prova span,.prova a{background:#fff;border-radius:999px;padding:6px 12px;box-shadow:0 6px 16px rgba(18,63,32,.1);text-decoration:none;color:inherit;white-space:nowrap}
+.prova a b{color:var(--cachi)}
 .azioni{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:8px;position:relative;z-index:5}
 
 /* ── racconto ────────────────────────────── */
@@ -192,6 +195,15 @@ footer a{color:var(--lime)}
 @media (max-width:480px){
   body{font-size:17px}
   .azioni .btn,.ordina .btn{width:100%}
+  .vetrina h1{font-size:46px}
+  .prova{font-size:13px;gap:5px;margin-top:10px}
+  .prova span,.prova a{padding:5px 10px}
+  .palco{height:236px}
+  .disco{width:214px}
+  .f-zucca{width:230px}
+  .f-basilico{width:100px;top:4%}
+  .f-cachi{width:112px}
+  .azioni .btn{padding:14px 20px}
   .logo img{height:34px}
   .stato{font-size:13px}
   .giorno span{font-size:14px}
@@ -206,13 +218,14 @@ footer a{color:var(--lime)}
 <body>
 
 <header class="barra">
-  <a class="logo" href="#" aria-label="La Baronessa"><img src="logo.png" alt="La Baronessa" width="1000" height="298"></a>
+  <a class="logo" href="#" aria-label="La Baronessa"><img src="logo-420.png" alt="La Baronessa" width="420" height="125"></a>
   <span class="stato" id="stato" role="status"><i></i><span id="statoTesto">Orari in fondo alla pagina</span></span>
 </header>
 
 <main>
   <section class="vetrina">
     <h1>Frutta di stagione <span>pulita e tagliata ogni mattina</span></h1>
+    <p class="prova"><span>A Galatina</span><span>Consegna a domicilio</span><a href="https://www.google.com/maps/place/?q=place_id:ChIJo-XTroMjRBMR2Di1eDdo7C0" rel="noopener" aria-label="4,6 su 5 su Google, 33 recensioni"><b>★ 4,6</b> su Google · 33 recensioni</a></p>
     <div class="palco">
       <div class="disco" aria-hidden="true"></div>
       <img class="frutto f-basilico" data-p="0.5" src="img/frutta/basilico.webp" alt="Un mazzo di basilico fresco" width="1000" height="934">
@@ -290,7 +303,7 @@ footer a{color:var(--lime)}
       <article class="scheda">
         <h3>Galatina</h3>
         <p class="via">Via Festa del Lavoro 14<br>73013 Galatina (LE)</p>
-        <p>Per ordinare e per la consegna a casa, un solo numero WhatsApp: <a href="https://wa.me/393427532905">342 753 2905</a>.</p>
+        <p>Per ordinare e per la consegna a casa, un solo numero WhatsApp: <a href="https://wa.me/393427532905">342 753 2905</a>. Preferisci parlare? <a href="tel:+393427532905">Chiamaci</a>.</p>
         <a class="btn" href="https://www.google.com/maps/search/?api=1&query=La+Baronessa+Via+Festa+del+Lavoro+14+Galatina" rel="noopener">Indicazioni</a>
         <img class="f-ramo" src="img/frutta/cachi-ramo.webp" alt="" loading="lazy">
       </article>
@@ -323,7 +336,7 @@ footer a{color:var(--lime)}
 <footer>
   <div class="wrap">
     <div class="piede">
-      <span class="logo"><img src="logo.png" alt="La Baronessa" width="1000" height="298" loading="lazy"></span>
+      <span class="logo"><img src="logo-420.png" alt="La Baronessa" width="420" height="125" loading="lazy"></span>
       <div><h4>Galatina</h4>Via Festa del Lavoro 14<br>73013 Galatina (LE)</div>
       <div><h4>Contatti</h4>WhatsApp <a href="https://wa.me/393427532905">342 753 2905</a><br>Email <a href="mailto:tramacereraffaele@gmail.com">tramacereraffaele@gmail.com</a><br><a href="https://www.instagram.com/la_baronessa_frutta_verdura/" rel="noopener">Instagram</a></div>
     </div>
