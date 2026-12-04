@@ -4,8 +4,8 @@
 // Il negozio (nome, paese, volto, firma) è sempre quello mandato dal server: catalogo.negozio o io.negozio.
 import { BASE_PRODUZIONE, CHIAVE_MEMORIA, consegnaDalProfilo, crea, ERRORE_RETE, esitoIo } from "./api.js";
 import {
-  cambia, corpoOrdine, costoConsegna, formatoPrezzo, importoCent, mancaAlMinimo, quantitaTesto, regolaConsegna, riconcilia,
-  testoMinimo, totaleCent,
+  aPezzi, cambia, corpoOrdine, costoConsegna, formatoPrezzo, importoCent, kgCirca, mancaAlMinimo, pezziTesto, quantitaRigaTesto,
+  quantitaTesto, regolaConsegna, riconcilia, testoMinimo, totaleCent,
 } from "./carrello.js";
 import { FOTO_PRODOTTI } from "./foto-prodotti.js";
 import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
@@ -167,6 +167,13 @@ function fasciaTesto(data, fascia) {
   return `${GIORNI[new Date(Date.UTC(a, m - 1, g)).getUTCDay()]} ${data.slice(8, 10)}/${data.slice(5, 7)}, ${fascia}`;
 }
 const nomeBreve = (nome) => String(nome ?? "").trim().split(/\s+/)[0] ?? "";
+/** "2,49 € al kg", e per i prodotti a pezzi "2,49 € al kg · circa 2,2 kg l'uno". */
+function prezzoUnita(p) {
+  const base = `${formatoPrezzo(p.prezzoCent)} ${UNITA_PREZZO[p.unita] ?? ""}`.trim();
+  return aPezzi(p) ? `${base} · circa ${kgCirca(p.pesoMedioG)} kg l'uno` : base;
+}
+/** Quantità di una voce del carrello: "2 pezzi" per i prodotti a pezzi, altrimenti "1,5 kg", "2 mazzi". */
+const quantitaVoce = (v, p) => (aPezzi(p) && Number.isInteger(v.pezzi) ? pezziTesto(v.pezzi) : quantitaTesto(v.qtaMilli, p.unita));
 
 // ------------------------------------------------------------------ dati
 const prodotti = () => S.catalogo?.prodotti ?? [];
@@ -213,7 +220,7 @@ function allineaCarrello(titolo) {
   const r = riconcilia(prima, prodotti());
   S.carrello = r.carrello;
   salvaCarrello();
-  if (r.rimossi.length === 0 && r.cambiati.length === 0) return false;
+  if (r.rimossi.length === 0 && r.cambiati.length === 0 && (r.convertiti ?? []).length === 0) return false;
   const righe = [];
   for (const id of r.rimossi) {
     const p = prodotto(id);
@@ -222,6 +229,11 @@ function allineaCarrello(titolo) {
   for (const id of r.cambiati) {
     const p = prodotto(id);
     if (p) righe.push(`${p.nome}: prezzo aggiornato da ${formatoPrezzo(prima[id].prezzoVistoCent)} a ${formatoPrezzo(p.prezzoCent)}`);
+  }
+  for (const id of r.convertiti ?? []) {
+    const p = prodotto(id);
+    const v = S.carrello[id];
+    if (p && v) righe.push(`${p.nome}: ora si ordina ${aPezzi(p) ? "a pezzi" : "a peso"}, controlli la quantità (${quantitaVoce(v, p)})`);
   }
   S.avviso = { titolo, righe };
   return true;
@@ -592,7 +604,7 @@ function scheda(p) {
       "div",
       { class: "conta" },
       h("button", { "aria-label": `Tolga ${p.nome}`, onclick: () => toccaScheda(p, -1) }, "−"),
-      h("span", { "aria-live": "polite" }, quantitaTesto(voce.qtaMilli, p.unita)),
+      h("span", { "aria-live": "polite" }, quantitaVoce(voce, p)),
       h("button", { "aria-label": `Aggiunga ${p.nome}`, onclick: () => toccaScheda(p, 1) }, "+"),
     );
   } else comando = h("button", { class: "piu", "aria-label": `Aggiunga ${p.nome}`, onclick: () => toccaScheda(p, 1) }, "+");
@@ -601,7 +613,12 @@ function scheda(p) {
     { class: `scheda${finito ? " finito" : ""}`, "data-id": p.id },
     foto(p, "foto"),
     h("h4", null, p.nome),
-    h("div", { class: "pz" }, formatoPrezzo(p.prezzoCent), h("small", null, UNITA_PREZZO[p.unita] ?? "")),
+    h(
+      "div",
+      { class: "pz" },
+      formatoPrezzo(p.prezzoCent),
+      h("small", null, aPezzi(p) ? `${UNITA_PREZZO[p.unita]} · circa ${kgCirca(p.pesoMedioG)} kg l'uno` : (UNITA_PREZZO[p.unita] ?? "")),
+    ),
     comando,
   );
 }
@@ -783,7 +800,7 @@ function rigaCarrello(id) {
       "div",
       { class: "su" },
       foto(p, "mini"),
-      h("div", { class: "nome" }, h("strong", null, p.nome), h("span", null, `${formatoPrezzo(p.prezzoCent)} ${UNITA_PREZZO[p.unita] ?? ""}`)),
+      h("div", { class: "nome" }, h("strong", null, p.nome), h("span", null, prezzoUnita(p))),
     ),
     h(
       "div",
@@ -792,9 +809,10 @@ function rigaCarrello(id) {
         "div",
         { class: "contatore" },
         h("button", { "aria-label": `Tolga ${p.nome}`, onclick: () => tocca(-1) }, "−"),
-        h("span", null, quantitaTesto(v.qtaMilli, p.unita)),
+        h("span", null, quantitaVoce(v, p)),
         h("button", { class: "p", "aria-label": `Aggiunga ${p.nome}`, onclick: () => tocca(1) }, "+"),
       ),
+      aPezzi(p) ? h("span", { class: "stima-kg" }, `circa ${kgCirca(v.qtaMilli)} kg`) : null,
       h("div", { class: "imp", style: "margin-left:auto" }, h("small", null, "circa"), formatoPrezzo(importoCent(p.prezzoCent, v.qtaMilli))),
     ),
     h(
@@ -1136,6 +1154,18 @@ async function ordineRifiutato(r) {
     S.erroreConsegna = null;
     return ridisegna();
   }
+  if (r.stato === 400 && /^Richiesta non valida: (pezzi|quantità)/.test(r.errore ?? "")) {
+    // un prodotto è passato da «a peso» ad «a pezzi» (o viceversa) mentre sceglieva: si rilegge il catalogo e il
+    // carrello si converte; se qualcosa è cambiato lo si mostra nel carrello
+    const g = await api.catalogo();
+    if (g.ok) {
+      S.catalogo = g.dati;
+      if (allineaCarrello("Qualcosa è cambiato mentre sceglieva: controlli il carrello")) {
+        S.erroreConsegna = null;
+        return vai("carrello");
+      }
+    }
+  }
   if (r.stato === 403) {
     // la chiave non vale più: si chiedono di nuovo nome e telefono, carrello e idem restano
     S.riconosciuta = false;
@@ -1199,7 +1229,7 @@ function righeOrdine(o) {
       h(
         "span",
         null,
-        `${r.nome} · ${quantitaTesto(r.qtaMilli, r.unita)}`,
+        `${r.nome} · ${quantitaRigaTesto(r.qtaMilli, r.unita, r.pezzi)}`,
         r.esito === "mancante" ? [h("br"), h("span", { class: "tag manca" }, "Mancante")] : null,
         r.esito === "sostituita" ? [h("br"), h("span", { class: "tag sost" }, `Sostituito con ${r.sostitutoNome ?? "un prodotto simile"}`)] : null,
         r.esito === "pronta" && r.qtaRealeMilli !== null && r.qtaRealeMilli !== r.qtaMilli

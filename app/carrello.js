@@ -3,6 +3,7 @@
 // Denaro in centesimi interi; quantità in millesimi di unità (0,5 kg = 500, 1 pezzo = 1000).
 
 export const MAX_QTA_MILLI = 50000;
+export const MAX_PEZZI = 50;
 
 /** @param {string} unita */
 export function passoMilli(unita) {
@@ -30,14 +31,45 @@ export function quantitaTesto(qtaMilli, unita) {
   return `${numero} ${qtaMilli === 1000 ? unita : PLURALE[/** @type {keyof PLURALE} */ (unita)]}`;
 }
 
+// ------------------------------------------------------------------ prodotti a pezzi pagati al kg
+// Un prodotto con `pesoMedioG` (grammi di un pezzo) si ordina a pezzi e si paga al kg: la voce del carrello tiene `pezzi`
+// e, per i conti, i kg stimati in `qtaMilli` (pezzi × peso medio). Stesse regole di logica.ts (carrello_test.ts).
+
+/** @param {{ pesoMedioG?: number | null }} p */
+export const aPezzi = (p) => typeof p.pesoMedioG === "number" && p.pesoMedioG > 0;
+
+/** Al massimo 50 pezzi e al massimo 50 kg stimati per riga. @param {number} pesoMedioG */
+export function pezziMassimi(pesoMedioG) {
+  return Math.min(MAX_PEZZI, Math.floor(MAX_QTA_MILLI / pesoMedioG));
+}
+
+/** Kg arrotondati al decimo, all'italiana: 4400 → "4,4". @param {number} qtaMilli */
+export function kgCirca(qtaMilli) {
+  return String(Math.round(qtaMilli / 100) / 10).replace(".", ",");
+}
+
 /**
- * Aggiunge o toglie un passo. A zero la voce sparisce; oltre il massimo resta ferma. Non modifica l'originale.
+ * "2 pezzi (circa 4,4 kg)" per una riga a pezzi, altrimenti come quantitaTesto.
+ * @param {number} qtaMilli @param {string} unita @param {number | null | undefined} pezzi
+ */
+export function quantitaRigaTesto(qtaMilli, unita, pezzi) {
+  if (pezzi) return `${pezzi} ${pezzi === 1 ? "pezzo" : "pezzi"} (circa ${kgCirca(qtaMilli)} kg)`;
+  return quantitaTesto(qtaMilli, unita);
+}
+
+/** "1 pezzo", "2 pezzi". @param {number} n */
+export const pezziTesto = (n) => `${n} ${n === 1 ? "pezzo" : "pezzi"}`;
+
+/**
+ * Aggiunge o toglie un passo (un pezzo per i prodotti a pezzi). A zero la voce sparisce; oltre il massimo resta ferma.
+ * Non modifica l'originale.
  * @param {Record<string, any>} carrello
- * @param {{ id: string; unita: string; prezzoCent: number }} prodotto
+ * @param {{ id: string; unita: string; prezzoCent: number; pesoMedioG?: number | null }} prodotto
  * @param {1 | -1} direzione
  * @returns {Record<string, any>}
  */
 export function cambia(carrello, prodotto, direzione) {
+  if (aPezzi(prodotto)) return cambiaPezzi(carrello, prodotto, direzione);
   const voce = carrello[prodotto.id];
   const qta = (voce ? voce.qtaMilli : 0) + direzione * passoMilli(prodotto.unita);
   const nuovo = { ...carrello };
@@ -53,16 +85,62 @@ export function cambia(carrello, prodotto, direzione) {
 }
 
 /**
- * Allinea il carrello al catalogo: toglie i prodotti assenti o non disponibili, aggiorna i prezzi visti.
  * @param {Record<string, any>} carrello
- * @param {{ id: string; prezzoCent: number; disponibile: boolean }[]} prodotti
- * @returns {{ carrello: Record<string, any>; rimossi: string[]; cambiati: string[] }}
+ * @param {{ id: string; prezzoCent: number; pesoMedioG?: number | null }} prodotto
+ * @param {1 | -1} direzione
+ */
+function cambiaPezzi(carrello, prodotto, direzione) {
+  const peso = /** @type {number} */ (prodotto.pesoMedioG);
+  const voce = carrello[prodotto.id];
+  const pezzi = (Number.isInteger(voce?.pezzi) ? voce.pezzi : 0) + direzione;
+  const nuovo = { ...carrello };
+  if (pezzi <= 0) {
+    delete nuovo[prodotto.id];
+    return nuovo;
+  }
+  if (pezzi > pezziMassimi(peso)) return nuovo;
+  nuovo[prodotto.id] = voce
+    ? { ...voce, pezzi, qtaMilli: pezzi * peso }
+    : { pezzi, qtaMilli: pezzi * peso, prezzoVistoCent: prodotto.prezzoCent, nota: "", accettaSostituzione: true };
+  return nuovo;
+}
+
+/**
+ * Voce allineata a come il prodotto si vende oggi. Un carrello salvato quando il prodotto si vendeva a peso diventa a
+ * pezzi col numero di pezzi più vicino ai kg chiesti (almeno 1, al massimo il consentito); al contrario, i kg stimati
+ * diventano il multiplo del passo più vicino (almeno un passo, al massimo 50). Se il peso medio cambia, i pezzi restano
+ * e si ricalcolano i kg. `convertita` dice se il cliente deve ricontrollare la quantità.
+ * @param {Record<string, any>} voce @param {{ unita: string; pesoMedioG?: number | null }} p
+ * @returns {{ voce: Record<string, any>; convertita: boolean }}
+ */
+function allineaVoce(voce, p) {
+  const haPezzi = Number.isInteger(voce.pezzi) && voce.pezzi >= 1;
+  if (aPezzi(p)) {
+    const peso = /** @type {number} */ (p.pesoMedioG);
+    const massimo = pezziMassimi(peso);
+    const voluti = haPezzi ? voce.pezzi : Math.round((Number(voce.qtaMilli) || 0) / peso);
+    const pezzi = Math.min(massimo, Math.max(1, voluti));
+    return { voce: { ...voce, pezzi, qtaMilli: pezzi * peso }, convertita: !haPezzi || pezzi !== voce.pezzi };
+  }
+  if (!haPezzi && !("pezzi" in voce)) return { voce, convertita: false };
+  const passo = passoMilli(p.unita);
+  const qta = Math.min(MAX_QTA_MILLI, Math.max(passo, Math.round((Number(voce.qtaMilli) || 0) / passo) * passo));
+  const { pezzi: _via, ...resto } = voce;
+  return { voce: { ...resto, qtaMilli: qta }, convertita: true };
+}
+
+/**
+ * Allinea il carrello al catalogo: toglie i prodotti assenti o non disponibili, aggiorna i prezzi visti, converte le
+ * voci di un prodotto passato da «a peso» ad «a pezzi» o viceversa (`convertiti`).
+ * @param {Record<string, any>} carrello
+ * @param {{ id: string; unita?: string; prezzoCent: number; disponibile: boolean; pesoMedioG?: number | null }[]} prodotti
+ * @returns {{ carrello: Record<string, any>; rimossi: string[]; cambiati: string[]; convertiti: string[] }}
  */
 export function riconcilia(carrello, prodotti) {
   const perId = new Map(prodotti.map((p) => [p.id, p]));
   /** @type {Record<string, any>} */
   const nuovo = {};
-  const rimossi = [], cambiati = [];
+  const rimossi = [], cambiati = [], convertiti = [];
   for (const [id, voce] of Object.entries(carrello)) {
     const p = perId.get(id);
     if (!p || !p.disponibile) {
@@ -70,9 +148,11 @@ export function riconcilia(carrello, prodotti) {
       continue;
     }
     if (p.prezzoCent !== voce.prezzoVistoCent) cambiati.push(id);
-    nuovo[id] = { ...voce, prezzoVistoCent: p.prezzoCent };
+    const a = allineaVoce(voce, { unita: p.unita ?? "kg", pesoMedioG: p.pesoMedioG });
+    if (a.convertita) convertiti.push(id);
+    nuovo[id] = { ...a.voce, prezzoVistoCent: p.prezzoCent };
   }
-  return { carrello: nuovo, rimossi, cambiati };
+  return { carrello: nuovo, rimossi, cambiati, convertiti };
 }
 
 /**
@@ -139,9 +219,10 @@ export function corpoOrdine(carrello, dati) {
   }
   corpo.pagamento = dati.pagamento;
   corpo.note = (dati.note ?? "").trim();
+  // le righe a pezzi mandano i pezzi: i kg stimati li calcola il server dal peso medio
   corpo.righe = Object.entries(carrello).map(([prodottoId, v]) => ({
     prodottoId,
-    qtaMilli: v.qtaMilli,
+    ...(Number.isInteger(v.pezzi) ? { pezzi: v.pezzi } : { qtaMilli: v.qtaMilli }),
     prezzoVistoCent: v.prezzoVistoCent,
     nota: String(v.nota ?? "").trim(),
     accettaSostituzione: v.accettaSostituzione !== false,
