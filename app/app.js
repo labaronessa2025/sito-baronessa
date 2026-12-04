@@ -1,0 +1,1537 @@
+// App del cliente La Baronessa: sette schermate su un'unica pagina, una per frammento (#inizio, #ordina, ...),
+// più la scelta del negozio quando ce n'è più di uno acceso e il cliente non ha ancora la chiave.
+// I testi del server e del cliente entrano solo come testo (textContent), mai come HTML.
+// Il negozio (nome, paese, volto, firma) è sempre quello mandato dal server: catalogo.negozio o io.negozio.
+import { BASE_PRODUZIONE, CHIAVE_MEMORIA, consegnaDalProfilo, crea, ERRORE_RETE, esitoIo } from "./api.js";
+import {
+  cambia, corpoOrdine, costoConsegna, formatoPrezzo, importoCent, mancaAlMinimo, quantitaTesto, regolaConsegna, riconcilia,
+  testoMinimo, totaleCent,
+} from "./carrello.js";
+import { FOTO_PRODOTTI } from "./foto-prodotti.js";
+import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
+
+// ------------------------------------------------------------------ ambiente
+const qs = new URLSearchParams(location.search);
+const LOCALE = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const API_LOCALE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+// ?api= e ?demo=1 valgono solo con la pagina servita in locale e verso un server locale
+const apiParam = LOCALE ? qs.get("api") : null;
+const BASE = apiParam && API_LOCALE.test(apiParam) ? apiParam : BASE_PRODUZIONE;
+const DEMO = LOCALE && BASE !== BASE_PRODUZIONE && qs.get("demo") === "1";
+
+const memoria = {
+  /** @param {string} k */
+  leggi(k) {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  /** @param {string} k @param {string | null} v */
+  scrivi(k, v) {
+    try {
+      if (v === null) localStorage.removeItem(k);
+      else localStorage.setItem(k, v);
+    } catch {
+      // memoria piena o vietata: si continua per questa sessione
+    }
+  },
+};
+const K = {
+  carrello: "baronessa.carrello", idem: "baronessa.idem", consegna: "baronessa.consegna", ultimo: "baronessa.ultimo", semplice: "baronessa.semplice",
+  // ultimo negozio visto dal server: serve solo a disegnare subito il saluto alla prossima apertura
+  vista: "baronessa.vistaNegozio",
+};
+function leggiJson(k, pred) {
+  try {
+    const v = JSON.parse(memoria.leggi(k) ?? "null");
+    return v ?? pred;
+  } catch {
+    return pred;
+  }
+}
+const scriviJson = (k, v) => memoria.scrivi(k, v === null ? null : JSON.stringify(v));
+
+// ------------------------------------------------------------------ stato
+const S = {
+  catalogo: null, // { negozio, prodotti, pausa, pausaMessaggio, fasce, consegne: [{ comune, minimoCent, costoCent }] }
+  negozio: null, // { id, nome, paese, indirizzo, whatsapp, titolareNome, avatar } dal server; null finché non si sa
+  negozi: null, // negozi accesi da GET /negozi (id, nome, paese); null se non ha risposto
+  scelta: null, // negozi fra cui scegliere: la schermata «Scelga il negozio» copre tutte le altre
+  erroreCatalogo: null,
+  io: null, // { cliente, ordini }
+  riconosciuta: false,
+  // ultimo esito di GET /io con la chiave: null (non ancora chiesto), "riconosciuta", "sconosciuta" (403), "irraggiungibile"
+  esitoIo: null,
+  carrello: leggiJson(K.carrello, {}),
+  idem: memoria.leggi(K.idem),
+  consegna: Object.assign(
+    { nome: "", telefono: "", modalita: "consegna", comune: "", indirizzo: "", fascia: "", pagamento: "contanti", note: "" },
+    leggiJson(K.consegna, {}),
+  ),
+  ultimo: leggiJson(K.ultimo, null), // { ordine, whatsapp } dell'ultimo invio riuscito
+  ordineId: null,
+  avviso: null, // { titolo, righe: string[] } mostrato nel carrello
+  inviando: false,
+  erroreConsegna: null,
+  ricollega: null, // { telefono } se il numero ha già un profilo
+  filtro: { testo: "", categoria: "Tutti" },
+};
+if (typeof S.carrello !== "object" || Array.isArray(S.carrello)) S.carrello = {};
+
+if (qs.get("semplice") === "1") memoria.scrivi(K.semplice, "1");
+if (qs.get("semplice") === "0") memoria.scrivi(K.semplice, null);
+document.body.classList.toggle("semplice", memoria.leggi(K.semplice) === "1");
+
+let api = crea({ base: BASE, memoria, fetch: (u, i) => fetch(u, i) });
+
+// il saluto si disegna subito col negozio visto l'ultima volta solo se è sicuramente quello del cliente (la sua chiave o
+// il negozio che ha scelto); senza scelta si aspetta /negozi e intanto si vede il logo. Il server poi conferma.
+{
+  const v = leggiJson(K.vista, null);
+  if (v && typeof v === "object" && typeof v.id === "string" && (api.haChiave() || api.negozioScelto() === v.id)) S.negozio = v;
+}
+/** Senza chiave, o con una chiave che il server non riconosce più: il negozio si sceglie e si manda col catalogo. */
+const senzaChiave = () => !api.haChiave() || api.chiaveRifiutata();
+
+const salvaCarrello = () => scriviJson(K.carrello, S.carrello);
+const salvaConsegna = () => {
+  const { nome, telefono, modalita, comune, indirizzo, fascia, pagamento, note } = S.consegna;
+  scriviJson(K.consegna, { nome, telefono, modalita, comune, indirizzo, fascia, pagamento, note });
+};
+function nuovoIdem() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+// ------------------------------------------------------------------ attrezzi DOM
+const PROPRIETA = new Set(["value", "disabled", "checked", "selected", "maxLength", "hidden"]);
+/** Crea un elemento; i figli stringa diventano nodi di testo. */
+function h(tag, props, ...figli) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (PROPRIETA.has(k)) el[k] = v;
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const f of figli.flat(Infinity)) {
+    if (f === null || f === undefined || f === false) continue;
+    el.append(f instanceof Node ? f : document.createTextNode(String(f)));
+  }
+  return el;
+}
+/** Icone fisse scritte qui (nessun dato esterno). */
+function icona(svg) {
+  const s = document.createElement("span");
+  s.setAttribute("aria-hidden", "true");
+  s.style.display = "contents";
+  s.innerHTML = svg;
+  return s;
+}
+const SVG = {
+  persona: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+  cerca: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  spunta: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#10300f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  tessera: '<svg class="frutto" style="right:10px;top:46px;transform:rotate(8deg)" width="112" height="84" viewBox="0 0 112 84"><rect x="2" y="2" width="108" height="72" rx="14" fill="#123f20"/><rect x="2" y="2" width="108" height="72" rx="14" fill="none" stroke="#ffffff55"/><path d="M18 34l6-12 8 9 8-13 8 13 8-9 6 12z" fill="#c6ec4f"/><rect x="18" y="38" width="44" height="5" rx="2.5" fill="#c6ec4f"/><rect x="18" y="54" width="60" height="5" rx="2.5" fill="#ffffff55"/><rect x="82" y="46" width="18" height="18" rx="4" fill="#fff"/></svg>',
+  foglia: '<svg class="foglia" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19c0-8 6-14 15-14 0 9-6 15-14 15"/><path d="M5 19l8-8"/></svg>',
+};
+
+// ------------------------------------------------------------------ formati
+const UNITA_PREZZO = { kg: "al kg", pezzo: "al pezzo", mazzo: "al mazzo", vaschetta: "a vaschetta", busta: "a busta", bicchiere: "a bicchiere" };
+const GIORNI = ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"];
+const APERTI = ["inviato", "in_preparazione", "pronto", "in_consegna"];
+const plurale = (n, uno, molti) => `${n} ${n === 1 ? uno : molti}`;
+const senzaAccenti = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+function classeCategoria(c) {
+  const x = senzaAccenti(c ?? "");
+  if (x.startsWith("frutta")) return "c-frutta";
+  if (x.startsWith("erbe")) return "c-erbe";
+  if (x.startsWith("laboratorio")) return "c-lab";
+  return "c-verdura";
+}
+function dataRoma(d) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+/** "oggi, mattina", "domani, pomeriggio" o "venerdì 04/12, mattina". */
+function fasciaTesto(data, fascia) {
+  const oggi = dataRoma(new Date());
+  const domani = dataRoma(new Date(Date.now() + 86400000));
+  if (data === oggi) return `oggi, ${fascia}`;
+  if (data === domani) return `domani, ${fascia}`;
+  const [a, m, g] = data.split("-").map(Number);
+  return `${GIORNI[new Date(Date.UTC(a, m - 1, g)).getUTCDay()]} ${data.slice(8, 10)}/${data.slice(5, 7)}, ${fascia}`;
+}
+const nomeBreve = (nome) => String(nome ?? "").trim().split(/\s+/)[0] ?? "";
+
+// ------------------------------------------------------------------ dati
+const prodotti = () => S.catalogo?.prodotti ?? [];
+const prodotto = (id) => prodotti().find((p) => p.id === id);
+/** Prezzi del catalogo se c'è, altrimenti quelli visti quando il prodotto è entrato nel carrello: soli prodotti. */
+function totaleCarrello() {
+  const noti = S.catalogo
+    ? prodotti()
+    : Object.entries(S.carrello).map(([id, v]) => ({ id, prezzoCent: v.prezzoVistoCent }));
+  return totaleCent(S.carrello, noti);
+}
+const consegne = () => (Array.isArray(S.catalogo?.consegne) ? S.catalogo.consegne : []);
+/** Regola del comune scelto, solo con la consegna. */
+const regolaScelta = () => (S.consegna.modalita === "consegna" ? regolaConsegna(consegne(), S.consegna.comune) : null);
+const costoScelto = () => costoConsegna(S.consegna.modalita, regolaScelta());
+/** Totale stimato: prodotti più il costo di consegna del comune scelto (il minimo resta sui soli prodotti). */
+const totaleStimato = () => totaleCarrello() + costoScelto();
+
+/** Il comune salvato deve essere fra quelli del negozio; un negozio senza comuni fa solo ritiro. */
+function allineaConsegna() {
+  if (!S.catalogo) return;
+  const c = S.consegna;
+  const lista = consegne();
+  if (lista.length === 0) {
+    if (c.modalita === "consegna") c.modalita = "ritiro";
+  } else if (!regolaConsegna(lista, c.comune)) c.comune = lista[0].comune;
+  salvaConsegna();
+}
+
+/** Negozio mandato dal server (catalogo, io, registra, ricollega): l'unico da cui nascono volto, firma e paese. */
+function impostaNegozio(n) {
+  if (!n || typeof n !== "object" || typeof n.id !== "string") return;
+  S.negozio = n;
+  scriviJson(K.vista, n);
+  // con la chiave il negozio è quello della chiave: lo si ricorda anche come scelta
+  if (!senzaChiave()) api.scegliNegozio(n.id);
+}
+const quanti = () => Object.keys(S.carrello).length;
+const ordineAperto = () => (S.io?.ordini ?? []).find((o) => APERTI.includes(o.stato)) ?? null;
+
+/** Allinea il carrello al catalogo e prepara l'avviso con i nomi di ciò che è cambiato. */
+function allineaCarrello(titolo) {
+  const prima = S.carrello;
+  const r = riconcilia(prima, prodotti());
+  S.carrello = r.carrello;
+  salvaCarrello();
+  if (r.rimossi.length === 0 && r.cambiati.length === 0) return false;
+  const righe = [];
+  for (const id of r.rimossi) {
+    const p = prodotto(id);
+    righe.push(p ? `${p.nome}: finito per oggi, tolto dal carrello` : "Un prodotto non è più in catalogo: tolto dal carrello");
+  }
+  for (const id of r.cambiati) {
+    const p = prodotto(id);
+    if (p) righe.push(`${p.nome}: prezzo aggiornato da ${formatoPrezzo(prima[id].prezzoVistoCent)} a ${formatoPrezzo(p.prezzoCent)}`);
+  }
+  S.avviso = { titolo, righe };
+  return true;
+}
+
+/** GET /negozi: i negozi accesi (servono alla scelta e al nome in alto). Senza risposta: null. */
+async function caricaNegozi() {
+  const g = await api.negozi();
+  S.negozi = g.ok && Array.isArray(g.dati?.negozi) ? g.dati.negozi : null;
+  return S.negozi;
+}
+
+/**
+ * Catalogo del negozio. Con la chiave il negozio lo decide il server. Senza chiave: uno solo acceso → quello,
+ * altrimenti il negozio scelto se è ancora acceso, altrimenti la schermata di scelta.
+ */
+async function caricaCatalogo(ripetuto = false) {
+  S.erroreCatalogo = null;
+  let r;
+  if (!senzaChiave()) {
+    [, r] = await Promise.all([caricaNegozi(), api.catalogo()]);
+  } else {
+    const lista = await caricaNegozi();
+    if (lista) {
+      const salvato = api.negozioScelto();
+      const s = sceltaNegozio(lista, salvato);
+      if (s.chiedi) {
+        S.scelta = lista;
+        return ridisegna();
+      }
+      // un negozio salvato che ora è spento lascia il posto all'unico acceso
+      if (s.negozio && salvato !== null && s.negozio !== salvato) api.scegliNegozio(s.negozio);
+    }
+    // senza risposta da /negozi si prova comunque (col negozio salvato, se c'è)
+    r = await api.catalogo();
+  }
+  if (r.ok) {
+    S.scelta = null;
+    S.catalogo = r.dati;
+    impostaNegozio(r.dati.negozio);
+    allineaCarrello("Il carrello è stato aggiornato");
+    scegliFasciaValida();
+    allineaConsegna();
+  } else if (rispostaChiedeScelta(r)) {
+    // si è acceso un altro negozio nel frattempo, o la chiave non è più riconosciuta (il server l'ha trattata da
+    // anonima): si sceglie il negozio e il catalogo lo manda; la chiave resta in memoria
+    if (api.haChiave()) api.trattaDaSenzaChiave();
+    const s = sceltaNegozio(r.extra.negozi, api.negozioScelto());
+    // il negozio già scelto (o quello della chiave di prima) è ancora acceso: si riprova una volta con quello
+    if (!s.chiedi && s.negozio && !ripetuto) {
+      api.scegliNegozio(s.negozio);
+      return caricaCatalogo(true);
+    }
+    S.scelta = r.extra.negozi;
+  } else {
+    S.erroreCatalogo = r.errore;
+  }
+  ridisegna();
+}
+
+/**
+ * Chiede GET /io. Solo un 403 rende il profilo sconosciuto: rete assente, 5xx o tempo scaduto
+ * lasciano la cliente com'era (con la chiave non le si chiedono di nuovo nome e telefono).
+ * @returns {Promise<{ esito: string | null; errore?: string }>}
+ */
+let ioInCorso = null;
+function caricaIo() {
+  if (!ioInCorso) ioInCorso = chiediIo().finally(() => (ioInCorso = null));
+  return ioInCorso;
+}
+async function chiediIo() {
+  if (!api.haChiave()) {
+    S.io = null;
+    S.riconosciuta = false;
+    S.esitoIo = null;
+    return { esito: null };
+  }
+  const r = await api.io();
+  const esito = esitoIo(r);
+  S.esitoIo = esito;
+  if (esito === "riconosciuta") {
+    S.io = r.dati;
+    S.riconosciuta = true;
+    impostaNegozio(r.dati.negozio);
+    const c = r.dati.cliente ?? {};
+    // indirizzo e comune insieme: prima il comune restava il predefinito perché l'indirizzo era già stato riempito
+    Object.assign(S.consegna, consegnaDalProfilo(S.consegna, c));
+    // il nome resta per il saluto quando /io non risponde (era già fra i dati di consegna salvati)
+    if (c.nome && S.consegna.nome !== c.nome) {
+      S.consegna.nome = c.nome;
+      salvaConsegna();
+    }
+  } else if (esito === "sconosciuta") {
+    S.io = null;
+    S.riconosciuta = false;
+    // la chiave non vale più: il catalogo si chiede come senza chiave (la chiave non si cancella)
+    api.trattaDaSenzaChiave();
+  }
+  return { esito, errore: r.errore };
+}
+/** Nome e telefono si chiedono solo senza chiave o quando /io ha risposto 403. */
+const chiediDati = () => !S.riconosciuta && (!api.haChiave() || S.esitoIo === "sconosciuta");
+/** Con la chiave ma senza risposta da /io: alla consegna e al profilo si riprova. */
+async function riprovaProfilo() {
+  const prima = `${S.riconosciuta}|${S.esitoIo}`;
+  await caricaIo();
+  if (["consegna", "profilo"].includes(schermoCorrente()) && `${S.riconosciuta}|${S.esitoIo}` !== prima) ridisegna();
+}
+
+function scegliFasciaValida() {
+  const f = S.catalogo?.fasce ?? [];
+  if (!f.some((x) => `${x.data}|${x.id}` === S.consegna.fascia)) S.consegna.fascia = f[0] ? `${f[0].data}|${f[0].id}` : "";
+}
+
+// ------------------------------------------------------------------ navigazione
+const main = document.getElementById("schermo");
+const sovra = document.getElementById("sovra");
+let timer = null;
+const vai = (nome) => {
+  if (location.hash === `#${nome}`) disegna();
+  else location.hash = nome;
+};
+function schermoCorrente() {
+  const n = location.hash.slice(1);
+  return SCHERMI[n] ? n : "inizio";
+}
+function disegna() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  chiudiFoglio();
+  const nome = schermoCorrente();
+  if (nome === "consegna" && !S.idem && quanti() > 0) {
+    // l'idem nasce all'apertura della consegna e resta finché l'ordine non è accettato
+    S.idem = nuovoIdem();
+    memoria.scrivi(K.idem, S.idem);
+  }
+  if ((nome === "consegna" || nome === "profilo") && api.haChiave() && !S.riconosciuta && S.esitoIo !== "sconosciuta") riprovaProfilo();
+  const el = schermo(nome);
+  el.classList.add("entra");
+  main.replaceChildren(el);
+  window.scrollTo(0, 0);
+  if (nome === "ordine") timer = setInterval(aggiornaOrdine, 30000);
+}
+/** Ridisegna lo schermo corrente senza animazione e senza perdere lo scorrimento. */
+function ridisegna() {
+  const y = window.scrollY;
+  const el = schermo(schermoCorrente());
+  main.replaceChildren(el);
+  window.scrollTo(0, y);
+}
+window.addEventListener("hashchange", disegna);
+/** Senza chiave, finché il negozio non è scelto, ogni indirizzo mostra la scelta. */
+const schermo = (nome) => (S.scelta && senzaChiave() ? sceltaSchermo() : SCHERMI[nome]());
+
+function testa(titolo, indietro, destra) {
+  return h(
+    "header",
+    { class: "testa" },
+    indietro
+      ? h("a", { class: "indietro vetro", href: `#${indietro}`, "aria-label": "Indietro" }, "‹")
+      : h("span", { class: "indietro vuoto" }),
+    h("h2", null, titolo),
+    destra ?? h("span", { class: "indietro vuoto" }),
+  );
+}
+
+// ------------------------------------------------------------------ foglio «In arrivo»
+const IN_ARRIVO = {
+  Offerte: "Le offerte del giorno arrivano presto nell'app.",
+  Tessera: "La tessera con timbri e premi arriva presto nell'app.",
+  Negozio: "Il negozio in foto, con i cartellini da toccare, arriva presto nell'app.",
+};
+function apriFoglio(nome) {
+  const chiudi = () => chiudiFoglio();
+  const velo = h(
+    "div",
+    { class: "velo", onclick: (e) => e.target === velo && chiudi() },
+    h(
+      "div",
+      { class: "foglio", role: "dialog", "aria-modal": "true", "aria-labelledby": "titolo-arrivo" },
+      h("div", { class: "maniglia" }),
+      h("h3", { id: "titolo-arrivo" }, "In arrivo"),
+      h("p", null, `${IN_ARRIVO[nome]} Intanto può ordinare la spesa.`),
+      h("button", { class: "bott p", onclick: () => vai("ordina") }, "Ordini ora"),
+      h("button", { class: "bott c", onclick: chiudi }, "Chiudi"),
+    ),
+  );
+  sovra.replaceChildren(velo);
+  velo.querySelector(".bott.c").focus();
+}
+function chiudiFoglio() {
+  sovra.replaceChildren();
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") chiudiFoglio();
+});
+
+// ------------------------------------------------------------------ 1. inizio
+const STATO_FRASE = {
+  inviato: "Il suo ordine è stato ricevuto",
+  in_preparazione: "Il suo ordine è in preparazione",
+  pronto: "Il suo ordine è pronto",
+  in_consegna: "Il suo ordine è in consegna",
+};
+const STATO_BARRA = { inviato: 14, in_preparazione: 42, pronto: 70, in_consegna: 88 };
+
+function inizio() {
+  const nome = S.riconosciuta
+    ? nomeBreve(S.io?.cliente?.nome)
+    : api.haChiave() && S.esitoIo !== "sconosciuta" ? nomeBreve(S.consegna.nome) : "";
+  const o = ordineAperto();
+  const n = prodotti().length;
+  const tasto = (cls, titolo, sotto, pill, extra, azione) =>
+    h("button", { class: `tasto ${cls}`, onclick: azione }, pill, extra, h("h3", null, titolo), h("p", null, sotto));
+  return h(
+    "section",
+    { class: "inizio", "aria-label": "Inizio" },
+    h("img", { class: "frutto sfoc", src: "img/melagrana.webp", alt: "", style: "width:150px;right:-52px;top:176px;transform:rotate(18deg)" }),
+    h("img", { class: "frutto sfoc", src: "img/basilico.webp", alt: "", style: "width:130px;left:-58px;top:640px;transform:rotate(-24deg)" }),
+    h(
+      "header",
+      { class: "testa" },
+      marchio(),
+      h("a", { class: "campana vetro", href: "#profilo", "aria-label": "Profilo" }, icona(SVG.persona)),
+    ),
+    h(
+      "div",
+      { class: "saluto" },
+      volto(),
+      h(
+        "div",
+        { class: "fumetto vetro" },
+        nome ? ["Buongiorno ", h("b", null, nome), ". "] : [h("b", null, "Benvenuto."), " "],
+        nome ? "Cosa le prepariamo oggi?" : invito(),
+        h("small", null, S.negozio ? firmaSaluto(S.negozio) : "La Baronessa"),
+      ),
+    ),
+    h(
+      "div",
+      { class: "griglia" },
+      tasto("t1", "Ordina", S.catalogo && consegne().length === 0 ? "Ritiro in negozio" : "Consegna o ritiro", h("span", { class: "pill vetro" }, n ? `${n} prodotti` : "Frutta e verdura"),
+        h("img", { class: "frutto", src: "img/cassetta.webp", alt: "", style: "width:178px;right:-34px;top:44px;transform:rotate(-6deg)" }),
+        () => vai("ordina")),
+      tasto("t2", "Offerte", "Le offerte del giorno", h("span", { class: "pill", style: "background:#fff;color:#c2470f" }, "In arrivo"),
+        h("img", { class: "frutto", src: "img/cachi.webp", alt: "", style: "width:150px;right:-30px;top:40px;transform:rotate(10deg)" }),
+        () => apriFoglio("Offerte")),
+      tasto("t3", "Tessera", "Timbri e premi", h("span", { class: "pill", style: "background:#10300f;color:#c6ec4f" }, "In arrivo"),
+        icona(SVG.tessera), () => apriFoglio("Tessera")),
+      // la foto del banco è di un solo negozio: altrove la scheda resta senza foto, con un frutto come le altre
+      fotoBanco(S.negozio)
+        ? tasto("t4 banco", "Negozio", "Il banco in foto", h("span", { class: "pill vetro" }, "In arrivo"),
+          h("div", { class: "cerchio", "aria-hidden": "true" }, "›"), () => apriFoglio("Negozio"))
+        : tasto("t4", "Negozio", "Il negozio in foto", h("span", { class: "pill vetro" }, "In arrivo"),
+          [h("img", { class: "frutto", src: "img/zucca.webp", alt: "", style: "width:150px;right:-26px;top:46px;transform:rotate(-8deg)" }),
+            h("div", { class: "cerchio", "aria-hidden": "true" }, "›")], () => apriFoglio("Negozio")),
+    ),
+    o ? fasciaOrdine(o) : null,
+  );
+}
+
+/** Logo dell'app e, solo quando i negozi accesi sono più di uno, il paese del negozio accanto. */
+function marchio() {
+  const targa = h("div", { class: "targa" }, h("img", { src: "img/logo.png", alt: "La Baronessa", width: 114, height: 34 }));
+  if (!S.negozio || !(S.negozi?.length > 1)) return targa;
+  return h("div", { class: "marchio" }, targa, h("span", { class: "paese vetro" }, h("i", { "aria-hidden": "true" }), S.negozio.paese));
+}
+
+/** Volto del saluto: l'avatar del negozio o, se non c'è (o il negozio non si sa ancora), il logo. Mai un volto nel CSS. */
+function volto() {
+  const n = S.negozio;
+  const v = voltoNegozio(n);
+  const etichetta = v.tipo === "avatar" ? `${n.titolareNome} de La Baronessa` : "La Baronessa";
+  return h(
+    "div",
+    { class: `volto${v.tipo === "logo" ? " logo" : ""}`, role: "img", "aria-label": etichetta },
+    h("img", { src: v.src, alt: "", width: 96, height: 96, decoding: "async" }),
+  );
+}
+
+/** Invito per chi non ha nome: «a casa» solo se il negozio consegna (o non si sa ancora). */
+function invito() {
+  return S.catalogo && consegne().length === 0
+    ? "Scelga frutta e verdura: la prepariamo noi e la ritira in negozio."
+    : "Scelga frutta e verdura: gliela portiamo a casa o la ritira in negozio.";
+}
+
+// ------------------------------------------------------------------ scelta del negozio
+function sceltaSchermo() {
+  const lista = S.scelta ?? [];
+  const FRUTTI = [
+    ["img/cassetta.webp", "width:170px;right:-30px;top:30px;transform:rotate(-6deg)", "t1"],
+    ["img/cachi.webp", "width:146px;right:-26px;top:34px;transform:rotate(10deg)", "t2"],
+  ];
+  const scegli = (n) => {
+    api.scegliNegozio(n.id);
+    S.scelta = null;
+    S.negozio = null; // il volto e la firma arrivano col catalogo del negozio scelto
+    S.catalogo = null;
+    vai("inizio");
+    caricaCatalogo();
+  };
+  return h(
+    "section",
+    { class: "inizio scelta", "aria-label": "Scelga il negozio" },
+    h("img", { class: "frutto sfoc", src: "img/melagrana.webp", alt: "", style: "width:150px;right:-52px;top:120px;transform:rotate(18deg)" }),
+    h("img", { class: "frutto sfoc", src: "img/basilico.webp", alt: "", style: "width:130px;left:-58px;top:640px;transform:rotate(-24deg)" }),
+    h("header", { class: "testa" }, h("div", { class: "targa" }, h("img", { src: "img/logo.png", alt: "La Baronessa", width: 114, height: 34 }))),
+    h(
+      "div",
+      { class: "eroe" },
+      h("div", { class: "et" }, "Benvenuto"),
+      h("h1", null, "Scelga il negozio"),
+      h("p", null, "Prodotti, prezzi e consegne sono quelli del negozio che sceglie."),
+    ),
+    h(
+      "div",
+      { class: "negozi" },
+      lista.map((n, i) => {
+        const [src, stile, cls] = FRUTTI[i % FRUTTI.length];
+        return h(
+          "button",
+          { class: `tasto ${cls}`, onclick: () => scegli(n) },
+          h("span", { class: "pill vetro" }, h("i", { class: "punto", "aria-hidden": "true" }), n.paese),
+          h("img", { class: "frutto", src, alt: "", style: stile }),
+          h("h3", null, n.nome),
+          h("p", null, `Frutta e verdura a ${n.paese}`),
+        );
+      }),
+    ),
+  );
+}
+
+function fasciaOrdine(o) {
+  const frase = o.stato === "pronto" && o.modalita === "ritiro" ? "Il suo ordine è pronto da ritirare" : STATO_FRASE[o.stato];
+  const dove = o.modalita === "ritiro" ? "Ritiro" : "Consegna";
+  return h(
+    "button",
+    { class: "ordine vetro", onclick: () => { S.ordineId = o.id; vai("ordine"); } },
+    h("div", { class: "ico lime" }, `n.${o.numero}`),
+    h(
+      "div",
+      { style: "flex:1;min-width:0" },
+      h("strong", null, frase),
+      h("span", null, `${dove} ${fasciaTesto(o.data, o.fascia)} · ${plurale(o.righe.length, "prodotto", "prodotti")}`),
+      h("div", { class: "barra" }, h("i", { style: `width:${STATO_BARRA[o.stato] ?? 10}%` })),
+    ),
+    h("span", { class: "freccia", "aria-hidden": "true" }, "›"),
+  );
+}
+
+// ------------------------------------------------------------------ 2. ordina
+function foto(p, cls) {
+  const src = percorsoFoto(p.id, FOTO_PRODOTTI);
+  return h(
+    "div",
+    { class: `${cls} ${classeCategoria(p.categoria)}`, "aria-hidden": "true" },
+    src ? h("img", { src, alt: "", loading: "lazy" }) : [h("span", { class: "lettera" }, p.nome.trim().charAt(0).toUpperCase()), cls === "foto" ? icona(SVG.foglia) : null],
+  );
+}
+
+function scheda(p) {
+  const voce = S.carrello[p.id];
+  const finito = !p.disponibile;
+  let comando;
+  if (finito) comando = h("span", { class: "finito-et" }, "Finito per oggi");
+  else if (voce) {
+    comando = h(
+      "div",
+      { class: "conta" },
+      h("button", { "aria-label": `Tolga ${p.nome}`, onclick: () => toccaScheda(p, -1) }, "−"),
+      h("span", { "aria-live": "polite" }, quantitaTesto(voce.qtaMilli, p.unita)),
+      h("button", { "aria-label": `Aggiunga ${p.nome}`, onclick: () => toccaScheda(p, 1) }, "+"),
+    );
+  } else comando = h("button", { class: "piu", "aria-label": `Aggiunga ${p.nome}`, onclick: () => toccaScheda(p, 1) }, "+");
+  return h(
+    "article",
+    { class: `scheda${finito ? " finito" : ""}`, "data-id": p.id },
+    foto(p, "foto"),
+    h("h4", null, p.nome),
+    h("div", { class: "pz" }, formatoPrezzo(p.prezzoCent), h("small", null, UNITA_PREZZO[p.unita] ?? "")),
+    comando,
+  );
+}
+
+function toccaScheda(p, direzione) {
+  S.carrello = cambia(S.carrello, p, direzione);
+  salvaCarrello();
+  const vecchia = main.querySelector(`.scheda[data-id="${CSS.escape(p.id)}"]`);
+  if (vecchia) {
+    const nuova = scheda(p);
+    vecchia.replaceWith(nuova);
+    nuova.querySelector(".conta button:last-child, .piu")?.focus({ preventScroll: true });
+  }
+  main.querySelector(".carrello")?.remove();
+  const barra = barraCarrello();
+  if (barra) main.firstElementChild?.append(barra);
+}
+
+function barraCarrello() {
+  const n = quanti();
+  if (n === 0) return null;
+  return h(
+    "a",
+    { class: "carrello", href: "#carrello" },
+    h("div", null, h("strong", null, `circa ${formatoPrezzo(totaleStimato())}`), h("span", null, `${plurale(n, "prodotto", "prodotti")} · si paga alla consegna`)),
+    h("span", { class: "pill lime" }, "Vedi il carrello"),
+  );
+}
+
+function filtrati() {
+  const t = senzaAccenti(S.filtro.testo.trim());
+  return prodotti().filter((p) =>
+    (S.filtro.categoria === "Tutti" || p.categoria === S.filtro.categoria) && (t === "" || senzaAccenti(p.nome).includes(t))
+  );
+}
+
+function grigliaProdotti() {
+  const lista = filtrati();
+  if (lista.length === 0) return h("p", { class: "vuoto-msg" }, "Nessun prodotto con questo nome. Provi con un'altra parola.");
+  return h("div", { class: "prod" }, lista.map(scheda));
+}
+
+function ordina() {
+  const categorie = ["Tutti", ...new Set(prodotti().map((p) => p.categoria))];
+  let contenuto;
+  if (S.catalogo) {
+    const griglia = h("div", { id: "griglia" }, grigliaProdotti());
+    const chips = h(
+      "div",
+      { class: "chips", role: "toolbar", "aria-label": "Categorie" },
+      categorie.map((c) =>
+        h("button", {
+          class: `chip${c === S.filtro.categoria ? " on" : ""}`,
+          "aria-pressed": c === S.filtro.categoria ? "true" : "false",
+          onclick: (e) => {
+            S.filtro.categoria = c;
+            chips.querySelectorAll(".chip").forEach((x) => {
+              x.classList.toggle("on", x === e.currentTarget);
+              x.setAttribute("aria-pressed", x === e.currentTarget ? "true" : "false");
+            });
+            griglia.replaceChildren(grigliaProdotti());
+          },
+        }, c)
+      ),
+    );
+    contenuto = [chips, griglia];
+  } else contenuto = statoCatalogo();
+  const campo = h("input", {
+    type: "search",
+    placeholder: S.catalogo ? `Cerchi fra ${prodotti().length} prodotti` : "Cerchi un prodotto",
+    "aria-label": "Cerchi un prodotto",
+    value: S.filtro.testo,
+    autocomplete: "off",
+    enterkeyhint: "search",
+    oninput: (e) => {
+      S.filtro.testo = e.target.value;
+      main.querySelector("#griglia")?.replaceChildren(grigliaProdotti());
+    },
+  });
+  return h(
+    "section",
+    { "aria-label": "Ordina" },
+    testa("Ordina", "inizio"),
+    h("label", { class: "cerca vetro" }, icona(SVG.cerca), campo),
+    h("div", { class: "foglio" }, contenuto),
+    barraCarrello(),
+  );
+}
+
+function statoCatalogo() {
+  if (S.erroreCatalogo) {
+    return h(
+      "div",
+      { class: "dentro" },
+      h("p", { class: "errore", role: "alert" }, S.erroreCatalogo),
+      h("button", { class: "bott s", onclick: () => { S.erroreCatalogo = null; ridisegna(); caricaCatalogo(); } }, "Riprovi"),
+    );
+  }
+  return h("p", { class: "vuoto-msg" }, "Carico il catalogo…");
+}
+
+// ------------------------------------------------------------------ 3. carrello
+function carrello() {
+  const ids = Object.keys(S.carrello);
+  let corpo;
+  if (!S.catalogo) corpo = statoCatalogo();
+  else if (ids.length === 0) {
+    corpo = h(
+      "div",
+      { class: "dentro" },
+      avvisoCarrello(),
+      h("p", { class: "vuoto-msg" }, "Il carrello è vuoto."),
+      h("a", { class: "bott p", href: "#ordina" }, "Scelga i prodotti"),
+    );
+  } else {
+    corpo = h(
+      "div",
+      { class: "dentro" },
+      avvisoCarrello(),
+      ids.map((id) => rigaCarrello(id)).filter(Boolean),
+      rigaConsegna(),
+      h(
+        "div",
+        { class: "totale" },
+        h("small", null, "Totale stimato"),
+        h("b", null, `circa ${formatoPrezzo(totaleStimato())}`),
+        h("span", null, "Il totale esatto arriva dopo la pesata"),
+      ),
+      h("a", { class: "bott p", href: "#consegna", onclick: () => { S.avviso = null; } }, "Continui"),
+      h("a", { class: "bott c", href: "#ordina" }, "Aggiunga altri prodotti"),
+    );
+  }
+  return h("section", { "aria-label": "Carrello" }, testa("Carrello", "ordina"), h("div", { class: "foglio" }, corpo));
+}
+
+/** Prodotti e costo di consegna del comune scelto, solo se la consegna costa qualcosa (come nei messaggi del negozio). */
+function rigaConsegna() {
+  const costo = costoScelto();
+  if (costo <= 0) return null;
+  const dato = (a, b) => h("div", { class: "dato" }, h("span", null, a), h("span", null, b));
+  return h(
+    "div",
+    { class: "conferma-box costi" },
+    dato("Prodotti", `circa ${formatoPrezzo(totaleCarrello())}`),
+    dato(`Consegna a ${S.consegna.comune}`, formatoPrezzo(costo)),
+  );
+}
+
+function avvisoCarrello() {
+  if (!S.avviso) return null;
+  return h(
+    "div",
+    { class: "avv", role: "status" },
+    h("i", { class: "ic" }, "!"),
+    h(
+      "div",
+      { style: "flex:1;min-width:0" },
+      h("strong", null, S.avviso.titolo),
+      S.avviso.righe.map((r) => h("span", null, r)),
+      h("button", { class: "link", style: "margin-top:6px", onclick: () => { S.avviso = null; ridisegna(); } }, "Ho capito"),
+    ),
+  );
+}
+
+function rigaCarrello(id) {
+  const p = prodotto(id);
+  const v = S.carrello[id];
+  if (!p || !v) return null;
+  const tocca = (dir) => {
+    S.carrello = cambia(S.carrello, p, dir);
+    salvaCarrello();
+    ridisegna();
+  };
+  const leva = h("span", { class: `leva${v.accettaSostituzione ? "" : " no"}` });
+  return h(
+    "article",
+    { class: "riga-c" },
+    h(
+      "div",
+      { class: "su" },
+      foto(p, "mini"),
+      h("div", { class: "nome" }, h("strong", null, p.nome), h("span", null, `${formatoPrezzo(p.prezzoCent)} ${UNITA_PREZZO[p.unita] ?? ""}`)),
+    ),
+    h(
+      "div",
+      { class: "giu" },
+      h(
+        "div",
+        { class: "contatore" },
+        h("button", { "aria-label": `Tolga ${p.nome}`, onclick: () => tocca(-1) }, "−"),
+        h("span", null, quantitaTesto(v.qtaMilli, p.unita)),
+        h("button", { class: "p", "aria-label": `Aggiunga ${p.nome}`, onclick: () => tocca(1) }, "+"),
+      ),
+      h("div", { class: "imp", style: "margin-left:auto" }, h("small", null, "circa"), formatoPrezzo(importoCent(p.prezzoCent, v.qtaMilli))),
+    ),
+    h(
+      "label",
+      { class: "campo" },
+      h("span", null, "Nota per questo prodotto"),
+      h("input", {
+        type: "text",
+        maxLength: 200,
+        value: v.nota ?? "",
+        placeholder: "Per esempio: ben maturi",
+        oninput: (e) => {
+          if (S.carrello[id]) S.carrello[id] = { ...S.carrello[id], nota: e.target.value.slice(0, 200) };
+          salvaCarrello();
+        },
+      }),
+    ),
+    h(
+      "button",
+      {
+        class: "leva-r",
+        role: "switch",
+        "aria-checked": v.accettaSostituzione ? "true" : "false",
+        onclick: (e) => {
+          const si = !S.carrello[id].accettaSostituzione;
+          S.carrello[id] = { ...S.carrello[id], accettaSostituzione: si };
+          salvaCarrello();
+          e.currentTarget.setAttribute("aria-checked", si ? "true" : "false");
+          leva.classList.toggle("no", !si);
+        },
+      },
+      h("span", null, "Se manca, va bene un prodotto simile allo stesso prezzo o al massimo 0,50 € in più"),
+      leva,
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ 4. consegna
+const PAUSA_PREDEFINITA = "Al momento non prendiamo ordini dall'app.";
+
+function blocco() {
+  if (!S.catalogo) return "Carico il catalogo…";
+  if (quanti() === 0) return "Il carrello è vuoto.";
+  if (S.catalogo.pausa) return S.catalogo.pausaMessaggio?.trim() || PAUSA_PREDEFINITA;
+  // minimo del comune, sui soli prodotti: stesso testo del server
+  const r = regolaScelta();
+  const manca = r ? mancaAlMinimo(totaleCarrello(), r) : 0;
+  return manca > 0 ? testoMinimo(r.comune, r.minimoCent, manca) : null;
+}
+
+function seg(etichetta, valori, scelto, cambiaValore) {
+  return h(
+    "div",
+    { class: "seg", role: "radiogroup", "aria-label": etichetta },
+    valori.map(([v, testo]) =>
+      h("button", { type: "button", role: "radio", "aria-checked": v === scelto ? "true" : "false", class: v === scelto ? "on" : "", onclick: () => cambiaValore(v) }, testo)
+    ),
+  );
+}
+
+function campoTesto(etichetta, chiave, opz = {}) {
+  const tag = opz.area ? "textarea" : "input";
+  return h(
+    "label",
+    { class: "campo" },
+    h("span", null, etichetta),
+    h(tag, {
+      type: opz.area ? undefined : (opz.tipo ?? "text"),
+      value: S.consegna[chiave] ?? "",
+      maxLength: opz.max ?? 120,
+      autocomplete: opz.auto ?? "off",
+      inputmode: opz.modo,
+      placeholder: opz.esempio,
+      oninput: (e) => {
+        S.consegna[chiave] = e.target.value;
+        salvaConsegna();
+      },
+    }),
+  );
+}
+
+/**
+ * Collegamento all'informativa del negozio, dove si chiedono o si mostrano i dati personali. Ogni negozio ha la sua
+ * (`indirizzoPrivacy`): senza indirizzo valido il collegamento non c'è (`null`), mai l'informativa di un altro negozio.
+ */
+function linkPrivacy() {
+  const url = indirizzoPrivacy(S.negozio ?? S.catalogo?.negozio);
+  if (!url) return null;
+  return h("p", { class: "privacy" }, h("a", { class: "link", href: url, target: "_blank", rel: "noopener noreferrer" }, "Informativa sulla privacy"));
+}
+
+/** Aggiunge il collegamento all'informativa, se il negozio ne ha una. */
+function conPrivacy(dentro) {
+  const p = linkPrivacy();
+  if (p) dentro.append(p);
+}
+
+function consegna() {
+  const c = S.consegna;
+  const sezione = h("section", { "aria-label": "Consegna" }, testa("Consegna", "carrello"));
+  const dentro = h("div", { class: "dentro" });
+  sezione.append(h("div", { class: "foglio" }, dentro));
+  if (!S.catalogo) {
+    dentro.append(statoCatalogo());
+    return sezione;
+  }
+  if (quanti() === 0) {
+    dentro.append(h("p", { class: "vuoto-msg" }, "Il carrello è vuoto."), h("a", { class: "bott p", href: "#ordina" }, "Scelga i prodotti"));
+    return sezione;
+  }
+  if (S.catalogo.pausa) {
+    dentro.append(h("div", { class: "avv", role: "status" }, h("i", { class: "ic" }, "!"), h("div", null, h("strong", null, "Ordini in pausa"), h("span", null, S.catalogo.pausaMessaggio?.trim() || PAUSA_PREDEFINITA))));
+  }
+
+  if (!S.riconosciuta && !chiediDati() && S.esitoIo === "irraggiungibile") {
+    dentro.append(h("p", { style: "font:500 12.5px Figtree;color:var(--muto)" }, "Il suo profilo non risponde in questo momento: può preparare l'ordine e inviarlo fra poco."));
+  }
+  if (chiediDati()) {
+    if (S.ricollega) {
+      dentro.append(
+        h("h5", { class: "sez-t" }, "Ho cambiato telefono"),
+        moduloRicollega({
+          spiegazione: "Questo numero ha già un profilo: lo ricolleghiamo in cassa in un minuto",
+          telefono: S.ricollega.telefono,
+          dopo: () => {
+            S.ricollega = null;
+            S.erroreConsegna = null;
+            ridisegna();
+          },
+        }),
+        h("button", { class: "link", onclick: () => { S.ricollega = null; ridisegna(); } }, "Torni ai dati per l'ordine"),
+      );
+      return sezione;
+    }
+    dentro.append(
+      h("h5", { class: "sez-t" }, "I suoi dati"),
+      campoTesto("Nome e cognome", "nome", { max: 60, auto: "name", esempio: "Maria Rossi" }),
+      campoTesto("Telefono", "telefono", { max: 20, tipo: "tel", auto: "tel", modo: "tel", esempio: "333 123 4567" }),
+    );
+  }
+
+  const cambiaEDisegna = (k) => (v) => {
+    c[k] = v;
+    salvaConsegna();
+    ridisegna();
+  };
+  allineaConsegna();
+  const lista = consegne();
+  dentro.append(h("h5", { class: "sez-t" }, "Come lo vuole"));
+  // un negozio senza comuni di consegna fa solo ritiro: nessuna scelta da fare
+  if (lista.length > 0) {
+    dentro.append(seg("Modalità", [["consegna", "Consegna a domicilio"], ["ritiro", "Ritiro in negozio"]], c.modalita, cambiaEDisegna("modalita")));
+  }
+  if (c.modalita === "consegna") {
+    const r = regolaScelta();
+    const info = [r?.costoCent > 0 ? `Consegna ${formatoPrezzo(r.costoCent)}` : null, r?.minimoCent > 0 ? `spesa minima ${formatoPrezzo(r.minimoCent)}` : null]
+      .filter(Boolean).join(" · ");
+    dentro.append(
+      h(
+        "label",
+        { class: "campo" },
+        h("span", null, "Comune"),
+        h(
+          "select",
+          { onchange: (e) => { c.comune = e.target.value; salvaConsegna(); ridisegna(); } },
+          lista.map((x) => h("option", { value: x.comune, selected: x.comune === c.comune }, x.comune)),
+        ),
+        info ? h("small", { class: "regola" }, info.charAt(0).toUpperCase() + info.slice(1)) : null,
+      ),
+      campoTesto("Indirizzo", "indirizzo", { max: 120, auto: "street-address", esempio: "Via Roma 12, citofono Rossi" }),
+    );
+  } else {
+    const n = S.negozio ?? S.catalogo.negozio;
+    dentro.append(h("p", { class: "ok-msg" }, n ? testoRitiro(n) : "Lo prepariamo noi: passi in negozio nella fascia scelta."));
+  }
+  if (chiediDati() || c.modalita === "consegna") conPrivacy(dentro);
+
+  const fasce = S.catalogo.fasce ?? [];
+  dentro.append(
+    h("h5", { class: "sez-t" }, "Quando"),
+    fasce.length
+      ? h(
+        "div",
+        { class: "fasce", role: "radiogroup", "aria-label": "Fascia" },
+        fasce.map((f) => {
+          const v = `${f.data}|${f.id}`;
+          return h(
+            "button",
+            { type: "button", role: "radio", "aria-checked": v === c.fascia ? "true" : "false", class: `fascia${v === c.fascia ? " on" : ""}`, onclick: () => cambiaEDisegna("fascia")(v) },
+            h("div", null, h("b", null, f.etichetta.charAt(0).toUpperCase() + f.etichetta.slice(1)), h("span", null, f.orario)),
+            h("i"),
+          );
+        }),
+      )
+      : h("p", { class: "errore" }, "Nessuna fascia disponibile in questo momento."),
+    h("h5", { class: "sez-t" }, "Pagamento"),
+    seg("Pagamento", [["contanti", "Contanti"], ["pos", "POS"]], c.pagamento, cambiaEDisegna("pagamento")),
+    h("p", { style: "font:500 12.5px Figtree;color:var(--muto)" }, c.modalita === "ritiro" ? "Si paga al ritiro." : "Si paga alla consegna."),
+    campoTesto("Note per il negozio (facoltative)", "note", { area: true, max: 200, esempio: "Per esempio: citofono rotto, chiamare" }),
+    // append del DOM: un null diventerebbe il testo «null»
+    rigaConsegna() ?? "",
+    h(
+      "div",
+      { class: "totale" },
+      h("small", null, `${plurale(quanti(), "prodotto", "prodotti")}`),
+      h("b", null, `circa ${formatoPrezzo(totaleStimato())}`),
+      h("span", null, "Il totale esatto arriva dopo la pesata"),
+    ),
+    h("div", { id: "msg-invio", role: "alert" }),
+    h("button", { class: "bott p", id: "invia", onclick: invia }, "Invii l'ordine"),
+  );
+  // il messaggio e lo stato del tasto si aggiornano anche senza ridisegnare (mentre si invia)
+  queueMicrotask(aggiornaInvio);
+  return sezione;
+}
+
+function aggiornaInvio() {
+  const tasto = main.querySelector("#invia");
+  const msg = main.querySelector("#msg-invio");
+  if (!tasto || !msg) return;
+  const b = blocco();
+  tasto.disabled = S.inviando || b !== null;
+  tasto.textContent = S.inviando ? "Invio in corso…" : "Invii l'ordine";
+  const testo = S.erroreConsegna ?? b;
+  msg.replaceChildren(testo ? h("p", { class: "errore" }, testo) : "");
+}
+
+function controllaCampi() {
+  const c = S.consegna;
+  if (chiediDati()) {
+    if (c.nome.trim().length < 2) return "Scriva nome e cognome.";
+    if (c.telefono.replace(/\D/g, "").length < 9) return "Scriva un numero di cellulare valido.";
+  }
+  if (c.modalita === "consegna" && c.indirizzo.trim().length < 4) return "Scriva l'indirizzo per la consegna.";
+  if (!c.fascia) return "Scelga una fascia.";
+  return null;
+}
+
+async function invia() {
+  if (S.inviando || blocco() !== null) return;
+  S.erroreConsegna = controllaCampi();
+  if (S.erroreConsegna) return aggiornaInvio();
+  S.inviando = true;
+  aggiornaInvio();
+  try {
+    const c = S.consegna;
+    if (!S.riconosciuta && api.haChiave() && S.esitoIo !== "sconosciuta") {
+      // con la chiave si riprova /io una volta; la registrazione resta solo per il 403
+      const p = await caricaIo();
+      if (p.esito === "irraggiungibile") {
+        // carrello e idem restano intatti
+        S.erroreConsegna = ERRORE_RETE;
+        return;
+      }
+      if (p.esito === "sconosciuta") {
+        S.erroreConsegna = p.errore ?? "Scriva nome e telefono, poi invii di nuovo l'ordine.";
+        return ridisegna();
+      }
+    }
+    if (chiediDati()) {
+      // il negozio è quello del catalogo che sta guardando
+      const r = await api.registra(c.nome.trim(), c.telefono.trim(), negozioDelCatalogo());
+      if (!r.ok) {
+        if (r.stato === 409 && r.extra?.ricollega) {
+          S.ricollega = { telefono: c.telefono.trim() };
+          S.erroreConsegna = null;
+          S.inviando = false;
+          return ridisegna();
+        }
+        S.erroreConsegna = r.errore;
+        return;
+      }
+      S.riconosciuta = true;
+      S.esitoIo = "riconosciuta";
+      S.io = { cliente: r.dati.cliente, ordini: S.io?.ordini ?? [] };
+      impostaNegozio(r.dati.negozio);
+    }
+    const [data, fascia] = c.fascia.split("|");
+    if (!S.idem) {
+      S.idem = nuovoIdem();
+      memoria.scrivi(K.idem, S.idem);
+    }
+    const r = await api.ordina(corpoOrdine(S.carrello, {
+      idem: S.idem, modalita: c.modalita, data, fascia, indirizzo: c.indirizzo, comune: c.comune, pagamento: c.pagamento, note: c.note,
+    }));
+    if (r.ok) return ordineAccettato(r.dati);
+    await ordineRifiutato(r);
+  } finally {
+    S.inviando = false;
+    aggiornaInvio();
+  }
+}
+
+/** Sigla del negozio del catalogo mostrato (per registra e ricollega senza chiave). */
+const negozioDelCatalogo = () => S.catalogo?.negozio?.id ?? api.negozioScelto();
+
+function ordineAccettato(dati) {
+  // solo con 200/201 si svuotano carrello e idem
+  S.ultimo = { ordine: dati.ordine, whatsapp: dati.whatsapp };
+  scriviJson(K.ultimo, S.ultimo);
+  S.carrello = {};
+  salvaCarrello();
+  S.idem = null;
+  memoria.scrivi(K.idem, null);
+  S.erroreConsegna = null;
+  S.ordineId = dati.ordine.id;
+  const altri = (S.io?.ordini ?? []).filter((o) => o.id !== dati.ordine.id);
+  S.io = { cliente: S.io?.cliente ?? null, ordini: [dati.ordine, ...altri] };
+  vai("conferma");
+}
+
+async function ordineRifiutato(r) {
+  if (r.stato === 409 && Array.isArray(r.extra?.cambiati)) {
+    const g = await api.catalogo();
+    if (g.ok) S.catalogo = g.dati;
+    else {
+      // senza catalogo nuovo si applicano i cambi indicati dal server
+      for (const x of r.extra.cambiati) {
+        const p = prodotto(x.prodottoId);
+        if (p) Object.assign(p, { disponibile: x.disponibile && x.prezzoCent !== null, prezzoCent: x.prezzoCent ?? p.prezzoCent });
+        else S.catalogo.prodotti = prodotti().filter((y) => y.id !== x.prodottoId);
+      }
+    }
+    allineaCarrello("Qualcosa è cambiato mentre sceglieva: controlli il carrello");
+    if (!S.avviso) S.avviso = { titolo: "Qualcosa è cambiato mentre sceglieva: controlli il carrello", righe: [] };
+    S.erroreConsegna = null;
+    return vai("carrello");
+  }
+  if (r.stato === 409 && Array.isArray(r.extra?.fasce)) {
+    S.catalogo.fasce = r.extra.fasce;
+    scegliFasciaValida();
+    salvaConsegna();
+    S.erroreConsegna = r.errore;
+    return ridisegna();
+  }
+  if (r.stato === 423) {
+    S.catalogo.pausa = true;
+    S.catalogo.pausaMessaggio = r.errore;
+    S.erroreConsegna = null;
+    return ridisegna();
+  }
+  if (r.stato === 403) {
+    // la chiave non vale più: si chiedono di nuovo nome e telefono, carrello e idem restano
+    S.riconosciuta = false;
+    S.esitoIo = "sconosciuta";
+    S.erroreConsegna = r.errore;
+    return ridisegna();
+  }
+  S.erroreConsegna = r.errore;
+}
+
+// ------------------------------------------------------------------ ricollegamento (consegna e profilo)
+function moduloRicollega({ spiegazione, telefono, dopo }) {
+  const stato = { telefono: telefono ?? "", codice: "", inviando: false };
+  const msg = h("div", { role: "alert" });
+  const tasto = h("button", { class: "bott s", type: "submit" }, "Ricolleghi il profilo");
+  const modulo = h(
+    "form",
+    {
+      class: "conferma-box",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (stato.inviando) return;
+        if (!/^\d{6}$/.test(stato.codice.trim())) {
+          msg.replaceChildren(h("p", { class: "errore" }, "Il codice ha 6 cifre: lo trova sul foglietto della cassa."));
+          return;
+        }
+        stato.inviando = true;
+        tasto.disabled = true;
+        const r = await api.ricollega(stato.telefono.trim(), stato.codice.trim(), negozioDelCatalogo());
+        stato.inviando = false;
+        tasto.disabled = false;
+        if (!r.ok) {
+          msg.replaceChildren(h("p", { class: "errore" }, r.errore));
+          return;
+        }
+        S.riconosciuta = true;
+        S.esitoIo = "riconosciuta";
+        S.io = { cliente: r.dati.cliente, ordini: [] };
+        impostaNegozio(r.dati.negozio);
+        await caricaIo();
+        // con la chiave il catalogo è quello del negozio della chiave
+        if (r.dati.negozio?.id && r.dati.negozio.id !== S.catalogo?.negozio?.id) await caricaCatalogo();
+        dopo();
+      },
+    },
+    h("p", null, spiegazione),
+    h("label", { class: "campo" }, h("span", null, "Telefono"), h("input", { type: "tel", autocomplete: "tel", inputmode: "tel", value: stato.telefono, maxLength: 20, oninput: (e) => (stato.telefono = e.target.value) })),
+    h("label", { class: "campo" }, h("span", null, "Codice a 6 cifre avuto in cassa"), h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxLength: 6, placeholder: "123456", oninput: (e) => (stato.codice = e.target.value) })),
+    msg,
+    tasto,
+  );
+  return modulo;
+}
+
+// ------------------------------------------------------------------ 5. conferma
+function righeOrdine(o) {
+  return o.righe.map((r) =>
+    h(
+      "div",
+      { class: "voce" },
+      h(
+        "span",
+        null,
+        `${r.nome} · ${quantitaTesto(r.qtaMilli, r.unita)}`,
+        r.esito === "mancante" ? [h("br"), h("span", { class: "tag manca" }, "Mancante")] : null,
+        r.esito === "sostituita" ? [h("br"), h("span", { class: "tag sost" }, `Sostituito con ${r.sostitutoNome ?? "un prodotto simile"}`)] : null,
+        r.esito === "pronta" && r.qtaRealeMilli !== null && r.qtaRealeMilli !== r.qtaMilli
+          ? [h("br"), h("span", { class: "tag sost" }, `Pesato: ${quantitaTesto(r.qtaRealeMilli, r.unita)}`)]
+          : null,
+      ),
+      h("span", null, `circa ${formatoPrezzo(importoCent(r.prezzoCent, r.qtaMilli))}`),
+    )
+  ).concat(vociConsegna(o));
+}
+
+/** Costo di consegna dell'ordine (già dentro il totale del server), solo se c'è. */
+function vociConsegna(o) {
+  const costo = o.costoConsegnaCent ?? 0;
+  if (o.modalita !== "consegna" || !(costo > 0)) return [];
+  return [h("div", { class: "voce consegna" }, h("span", null, o.comune ? `Consegna a ${o.comune}` : "Consegna"), h("span", null, formatoPrezzo(costo)))];
+}
+
+function datiOrdine(o) {
+  const dato = (a, b) => h("div", { class: "dato" }, h("span", null, a), h("span", null, b));
+  return [
+    dato(o.modalita === "ritiro" ? "Ritiro in negozio" : "Consegna", fasciaTesto(o.data, o.fascia)),
+    o.modalita === "consegna" ? dato("Indirizzo", [o.indirizzo, o.comune].filter(Boolean).join(", ")) : null,
+    dato("Pagamento", o.pagamento === "pos" ? "POS" : "Contanti"),
+    o.note ? dato("Note", o.note) : null,
+  ];
+}
+
+function conferma() {
+  if (!S.ultimo?.ordine) return inizio();
+  const o = S.ultimo.ordine;
+  const wa = typeof S.ultimo.whatsapp === "string" && S.ultimo.whatsapp.startsWith("https://wa.me/") ? S.ultimo.whatsapp : null;
+  return h(
+    "section",
+    { "aria-label": "Conferma" },
+    testa("Conferma", "inizio"),
+    h("img", { class: "frutto sfoc", src: "img/cachi.webp", alt: "", style: "width:170px;right:-60px;top:70px;transform:rotate(14deg)" }),
+    h(
+      "div",
+      { class: "eroe" },
+      h("div", { class: "spunta lime" }, icona(SVG.spunta)),
+      h("div", { class: "et" }, "Fatto"),
+      h("h1", null, `Ordine n. ${o.numero} inviato`),
+      h("p", null, "Il negozio lo ha già ricevuto. Lo stato si segue da qui."),
+    ),
+    h(
+      "div",
+      { class: "foglio" },
+      h(
+        "div",
+        { class: "dentro" },
+        wa ? h("a", { class: "bott p", href: wa, target: "_blank", rel: "noopener" }, "Invii il riepilogo su WhatsApp") : null,
+        h("a", { class: "bott s", href: "#ordine", onclick: () => { S.ordineId = o.id; } }, "Segua l'ordine"),
+        h("div", { class: "conferma-box" }, h("h5", null, "Riepilogo", h("span", { style: "font:700 12.5px Figtree;color:var(--verde)" }, plurale(o.righe.length, "prodotto", "prodotti"))), righeOrdine(o)),
+        h("div", { class: "totale" }, h("small", null, "Totale stimato"), h("b", null, `circa ${formatoPrezzo(o.totaleStimatoCent)}`), h("span", null, "Il totale esatto arriva dopo la pesata")),
+        h("div", { class: "conferma-box" }, datiOrdine(o)),
+      ),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ 6. il mio ordine
+const ETICHETTE = { inviato: "Ricevuto", in_preparazione: "In preparazione", pronto: "Pronto", in_consegna: "In consegna" };
+
+function passiOrdine(o) {
+  const percorso = o.modalita === "ritiro"
+    ? ["inviato", "in_preparazione", "pronto", "consegnato"]
+    : ["inviato", "in_preparazione", "pronto", "in_consegna", "consegnato"];
+  const i = percorso.indexOf(o.stato);
+  const fine = o.modalita === "ritiro" ? "Ritirato" : "Consegnato";
+  return h(
+    "ol",
+    { class: "passi vetro", "aria-label": "Stato dell'ordine" },
+    percorso.map((s, k) => {
+      const ultimo = o.stato === "consegnato" && k === i;
+      const cls = k < i || ultimo ? "fatto" : k === i ? "ora" : "";
+      return h(
+        "li",
+        { class: cls, "aria-current": k === i ? "step" : null },
+        h("i"),
+        s === "consegnato" ? fine : ETICHETTE[s],
+        cls === "ora" ? h("b", null, "Adesso") : null,
+      );
+    }),
+  );
+}
+
+function ordineScelto() {
+  const ordini = S.io?.ordini ?? [];
+  return ordini.find((o) => o.id === S.ordineId) ?? ordini.find((o) => APERTI.includes(o.stato)) ?? ordini[0] ?? null;
+}
+
+function ordine() {
+  const sezione = h("section", { "aria-label": "Il mio ordine" }, testa("Il mio ordine", "inizio"));
+  const o = ordineScelto();
+  if (!o) {
+    sezione.append(h("div", { class: "foglio" }, h("div", { class: "dentro" },
+      h("p", { class: "vuoto-msg" }, S.io ? "Non ha ordini in corso." : "Carico i suoi ordini…"),
+      h("a", { class: "bott p", href: "#ordina" }, "Ordini ora"))));
+    return sezione;
+  }
+  S.ordineId = o.id;
+  const titolo = o.stato === "annullato" ? "Annullato"
+    : o.stato === "consegnato" ? (o.modalita === "ritiro" ? "Ritirato" : "Consegnato")
+    : ETICHETTE[o.stato];
+  const dentro = h("div", { class: "dentro" });
+  if (o.totaleFinaleCent !== null && o.totaleFinaleCent !== undefined) {
+    dentro.append(h("div", { class: "totale" }, h("small", null, "Totale finale"), h("b", null, `Totale: ${formatoPrezzo(o.totaleFinaleCent)}`), h("span", null, `Stima iniziale: circa ${formatoPrezzo(o.totaleStimatoCent)}`)));
+  } else {
+    dentro.append(h("div", { class: "totale" }, h("small", null, "Totale stimato"), h("b", null, `circa ${formatoPrezzo(o.totaleStimatoCent)}`), h("span", null, "Il totale esatto arriva dopo la pesata")));
+  }
+  const mancanti = o.righe.filter((r) => r.esito === "mancante" || r.esito === "sostituita").length;
+  if (mancanti > 0) {
+    dentro.append(h("div", { class: "avv" }, h("i", { class: "ic" }, "!"), h("div", null, h("strong", null, mancanti === 1 ? "Un prodotto è cambiato" : `${mancanti} prodotti sono cambiati`), h("span", null, mancanti === 1 ? "Lo trova segnato qui sotto." : "Li trova segnati qui sotto."))));
+  }
+  dentro.append(
+    h("div", { class: "conferma-box" }, h("h5", null, "Prodotti"), righeOrdine(o)),
+    h("div", { class: "conferma-box" }, datiOrdine(o)),
+  );
+  if (o.stato === "inviato") dentro.append(zonaAnnulla(o));
+  sezione.append(
+    h(
+      "div",
+      { class: "eroe" },
+      h("div", { class: "et" }, `Ordine n. ${o.numero}`),
+      h("h1", null, titolo),
+      h("p", null, `${o.modalita === "ritiro" ? "Ritiro in negozio" : "Consegna"} ${fasciaTesto(o.data, o.fascia)}`),
+    ),
+    o.stato === "annullato" ? null : passiOrdine(o),
+    h("div", { class: "foglio" }, dentro),
+  );
+  return sezione;
+}
+
+function zonaAnnulla(o) {
+  const zona = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const msg = h("div", { role: "alert" });
+  const primo = () => zona.replaceChildren(h("button", { class: "bott c", onclick: secondo }, "Annulli l'ordine"), msg);
+  const secondo = () =>
+    zona.replaceChildren(
+      h(
+        "div",
+        { class: "conferma-box" },
+        h("p", null, `Annullare l'ordine n. ${o.numero}? Il negozio non lo preparerà.`),
+        h(
+          "div",
+          { class: "confronta" },
+          h("button", { class: "bott c", onclick: primo }, "No, lo tengo"),
+          h("button", {
+            class: "bott a",
+            onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              const r = await api.annulla(o.id);
+              if (r.ok) {
+                S.io.ordini = S.io.ordini.map((x) => (x.id === o.id ? r.dati.ordine : x));
+                return ridisegna();
+              }
+              primo();
+              msg.replaceChildren(h("p", { class: "errore" }, r.errore));
+            },
+          }, "Sì, annulli"),
+        ),
+      ),
+      msg,
+    );
+  primo();
+  return zona;
+}
+
+async function aggiornaOrdine() {
+  await caricaIo();
+  if (schermoCorrente() === "ordine" && !main.querySelector(".conferma-box .confronta")) ridisegna();
+}
+
+// ------------------------------------------------------------------ 7. profilo
+function profilo() {
+  const sezione = h("section", { "aria-label": "Profilo" }, testa("Profilo", "inizio"));
+  const dentro = h("div", { class: "dentro" });
+  if (S.riconosciuta && S.io?.cliente) {
+    const c = S.io.cliente;
+    const dato = (a, b) => h("div", { class: "dato" }, h("span", null, a), h("span", null, b || "—"));
+    dentro.append(
+      h("h5", { class: "sez-t" }, "I suoi dati"),
+      h("div", { class: "conferma-box" }, dato("Nome", c.nome), dato("Telefono", c.telefono), dato("Indirizzo", c.indirizzo), dato("Comune", c.comune)),
+    );
+  } else if (!chiediDati()) {
+    if (S.esitoIo === "irraggiungibile") dentro.append(h("p", { class: "errore" }, "Non riusciamo a raggiungere il suo profilo. Riprovi fra poco."));
+  } else {
+    dentro.append(h("p", { class: "ok-msg" }, "Non ha ancora un profilo su questo telefono: si crea da solo con il primo ordine."));
+  }
+  conPrivacy(dentro);
+  dentro.append(
+    h("h5", { class: "sez-t" }, "Ho cambiato telefono"),
+    moduloRicollega({
+      spiegazione: "Ha già ordinato da un altro telefono? Chieda in cassa il codice a 6 cifre e lo scriva qui con il suo numero.",
+      telefono: "",
+      dopo: () => {
+        ridisegna();
+      },
+    }),
+    h("h5", { class: "sez-t" }, "Lettura"),
+    levaSemplice(),
+  );
+  if (S.riconosciuta) dentro.append(h("h5", { class: "sez-t" }, "Il mio profilo"), zonaElimina());
+  sezione.append(h("div", { class: "foglio" }, dentro));
+  return sezione;
+}
+
+function levaSemplice() {
+  const si = document.body.classList.contains("semplice");
+  const leva = h("span", { class: `leva${si ? "" : " no"}` });
+  return h(
+    "button",
+    {
+      class: "leva-r conferma-box",
+      style: "flex-direction:row",
+      role: "switch",
+      "aria-checked": si ? "true" : "false",
+      onclick: (e) => {
+        const ora = !document.body.classList.contains("semplice");
+        document.body.classList.toggle("semplice", ora);
+        memoria.scrivi(K.semplice, ora ? "1" : null);
+        e.currentTarget.setAttribute("aria-checked", ora ? "true" : "false");
+        leva.classList.toggle("no", !ora);
+      },
+    },
+    h("span", null, "Modalità semplice: caratteri più grandi, niente effetti"),
+    leva,
+  );
+}
+
+function zonaElimina() {
+  const zona = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const msg = h("div", { role: "alert" });
+  const primo = () => zona.replaceChildren(h("button", { class: "bott c", onclick: secondo }, "Elimini il mio profilo"), msg);
+  const secondo = () =>
+    zona.replaceChildren(
+      h(
+        "div",
+        { class: "conferma-box" },
+        h("p", null, "Il suo nome resta sugli ordini già fatti; telefono, indirizzo e note vengono cancellati. Non si può tornare indietro."),
+        h(
+          "div",
+          { class: "confronta" },
+          h("button", { class: "bott c", onclick: primo }, "No, lo tengo"),
+          h("button", {
+            class: "bott a",
+            onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              const r = await api.elimina();
+              if (!r.ok) {
+                primo();
+                msg.replaceChildren(h("p", { class: "errore" }, r.errore));
+                return;
+              }
+              S.riconosciuta = false;
+              S.esitoIo = null;
+              S.io = null;
+              S.consegna.nome = "";
+              S.consegna.telefono = "";
+              S.consegna.indirizzo = "";
+              salvaConsegna();
+              S.ultimo = null;
+              scriviJson(K.ultimo, null);
+              ridisegna();
+            },
+          }, "Sì, elimini"),
+        ),
+      ),
+      msg,
+    );
+  primo();
+  return zona;
+}
+
+// ------------------------------------------------------------------ avvio
+const SCHERMI = { inizio, ordina, carrello, consegna, conferma, ordine, profilo };
+
+/** Solo in locale con ?demo=1: cliente di prova del server finto, un ordine e un carrello pieno. */
+async function preparaDemo() {
+  try {
+    const r = await fetch(`${BASE}/_demo`, { cache: "no-store" });
+    const d = await r.json();
+    if (typeof d.chiave === "string") {
+      memoria.scrivi(CHIAVE_MEMORIA, d.chiave);
+      api = crea({ base: BASE, memoria, fetch: (u, i) => fetch(u, i) });
+    }
+  } catch {
+    // server finto spento: la pagina parte come per un cliente nuovo
+  }
+}
+async function seminaDemo() {
+  if (!S.catalogo || !S.riconosciuta) return;
+  const voci = [["cachi-vaniglia", 2, "Ben maturi, da mangiare oggi", true], ["castagne", 1, "", true], ["basilico", 1, "", false], ["melagrana", 3, "", true], ["zucca", 4, "", true]];
+  const f = S.catalogo.fasce?.[0];
+  const primo = consegne()[0]?.comune;
+  // idem fisso: la prima volta crea l'ordine di prova, poi il server restituisce sempre lo stesso (con il link WhatsApp)
+  if (f) {
+    let c = {};
+    for (const [id, volte] of voci.slice(0, 2)) for (let k = 0; k < volte; k++) if (prodotto(id)) c = cambia(c, prodotto(id), 1);
+    const r = await api.ordina(corpoOrdine(c, {
+      idem: "demo-ordine-0001", modalita: primo ? "consegna" : "ritiro", data: f.data, fascia: f.id, indirizzo: "Via Roma 12", comune: primo, pagamento: "contanti", note: "Citofono Rossi",
+    }));
+    if (r.ok) {
+      S.ultimo = { ordine: r.dati.ordine, whatsapp: r.dati.whatsapp };
+      scriviJson(K.ultimo, S.ultimo);
+      await caricaIo();
+    }
+  }
+  if (!S.ultimo && ordineAperto()) S.ultimo = { ordine: ordineAperto(), whatsapp: null };
+  if (quanti() === 0) {
+    for (const [id, volte, nota, sost] of voci) {
+      const p = prodotto(id);
+      if (!p || !p.disponibile) continue;
+      for (let k = 0; k < volte; k++) S.carrello = cambia(S.carrello, p, 1);
+      S.carrello[id] = { ...S.carrello[id], nota, accettaSostituzione: sost };
+    }
+    salvaCarrello();
+  }
+}
+
+async function avvia() {
+  disegna();
+  if (DEMO) await preparaDemo();
+  await Promise.all([caricaIo(), caricaCatalogo()]);
+  if (DEMO) await seminaDemo();
+  ridisegna();
+  if (schermoCorrente() === "ordine") timer ??= setInterval(aggiornaOrdine, 30000);
+}
+avvia();
+
+// il service worker non serve in locale con ?api= (la cache confonderebbe le prove)
+if ("serviceWorker" in navigator && !(LOCALE && qs.has("api"))) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}

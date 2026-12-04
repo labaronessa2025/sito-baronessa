@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>La Baronessa</title>
+<meta name="description" content="Ordini la spesa da La Baronessa, frutta e verdura: consegna a domicilio o ritiro in negozio.">
+<meta name="theme-color" content="#08200f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="La Baronessa">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="img/icona-192.png">
+<link rel="apple-touch-icon" href="img/icona-180.png">
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/figtree-500.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="palco" aria-hidden="true"></div>
+<div class="grana" aria-hidden="true"></div>
+<div id="app">
+  <main id="schermo" tabindex="-1"></main>
+  <noscript><p class="nojs">Per ordinare serve JavaScript attivo nel browser.</p></noscript>
+</div>
+<div id="sovra" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
