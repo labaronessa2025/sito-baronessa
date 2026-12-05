@@ -1,4 +1,4 @@
-// App del cliente La Baronessa: sette schermate su un'unica pagina, una per frammento (#inizio, #ordina, ...),
+// App del cliente La Baronessa: otto schermate su un'unica pagina, una per frammento (#inizio, #ordina, ...),
 // più la scelta del negozio quando ce n'è più di uno acceso e il cliente non ha ancora la chiave.
 // I testi del server e del cliente entrano solo come testo (textContent), mai come HTML.
 // Il negozio (nome, paese, volto, firma) è sempre quello mandato dal server: catalogo.negozio o io.negozio.
@@ -8,6 +8,16 @@ import {
   quantitaTesto, regolaConsegna, riconcilia, testoMinimo, totaleCent,
 } from "./carrello.js";
 import { FOTO_PRODOTTI } from "./foto-prodotti.js";
+import {
+  ANTISPRECO_SENZA_FASCIA,
+  etichettaScheda,
+  prezzoBarrato,
+  RIGA_ANTISPRECO,
+  rifiutoDaRileggere,
+  scelteConsegna,
+  sezioniOfferte,
+  testoTasto,
+} from "./offerte.js";
 import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
 
 // ------------------------------------------------------------------ ambiente
@@ -186,9 +196,14 @@ function totaleCarrello() {
   return totaleCent(S.carrello, noti);
 }
 const consegne = () => (Array.isArray(S.catalogo?.consegne) ? S.catalogo.consegne : []);
+/**
+ * Modalità e fascia che valgono per l'ordine: con un prodotto antispreco nel carrello ritiro e fascia di oggi
+ * pomeriggio (vuota se non c'è più), come chiede il server; le scelte salvate del cliente restano com'erano.
+ */
+const scelte = () => scelteConsegna(S.consegna, S.carrello, prodotti(), S.catalogo?.fasce ?? []);
 /** Regola del comune scelto, solo con la consegna. */
-const regolaScelta = () => (S.consegna.modalita === "consegna" ? regolaConsegna(consegne(), S.consegna.comune) : null);
-const costoScelto = () => costoConsegna(S.consegna.modalita, regolaScelta());
+const regolaScelta = () => (scelte().modalita === "consegna" ? regolaConsegna(consegne(), S.consegna.comune) : null);
+const costoScelto = () => costoConsegna(scelte().modalita, regolaScelta());
 /** Totale stimato: prodotti più il costo di consegna del comune scelto (il minimo resta sui soli prodotti). */
 const totaleStimato = () => totaleCarrello() + costoScelto();
 
@@ -402,7 +417,6 @@ function testa(titolo, indietro, destra) {
 
 // ------------------------------------------------------------------ foglio «In arrivo»
 const IN_ARRIVO = {
-  Offerte: "Le offerte del giorno arrivano presto nell'app.",
   Tessera: "La tessera con timbri e premi arriva presto nell'app.",
   Negozio: "Il negozio in foto, con i cartellini da toccare, arriva presto nell'app.",
 };
@@ -477,9 +491,11 @@ function inizio() {
       tasto("t1", "Ordina", S.catalogo && consegne().length === 0 ? "Ritiro in negozio" : "Consegna o ritiro", h("span", { class: "pill vetro" }, n ? `${n} prodotti` : "Frutta e verdura"),
         h("img", { class: "frutto", src: "img/cassetta.webp", alt: "", style: "width:178px;right:-34px;top:44px;transform:rotate(-6deg)" }),
         () => vai("ordina")),
-      tasto("t2", "Offerte", "Le offerte del giorno", h("span", { class: "pill", style: "background:#fff;color:#c2470f" }, "In arrivo"),
+      // finché il catalogo non arriva la pastiglia non dice «Nessuna oggi»
+      tasto("t2", "Offerte", "Le offerte del giorno",
+        S.catalogo ? h("span", { class: "pill", style: "background:#fff;color:#c2470f" }, testoTasto(prodotti())) : null,
         h("img", { class: "frutto", src: "img/cachi.webp", alt: "", style: "width:150px;right:-30px;top:40px;transform:rotate(10deg)" }),
-        () => apriFoglio("Offerte")),
+        () => vai("offerte")),
       tasto("t3", "Tessera", "Timbri e premi", h("span", { class: "pill", style: "background:#10300f;color:#c6ec4f" }, "In arrivo"),
         icona(SVG.tessera), () => apriFoglio("Tessera")),
       // la foto del banco è di un solo negozio: altrove la scheda resta senza foto, con un frutto come le altre
@@ -608,20 +624,26 @@ function scheda(p) {
       h("button", { "aria-label": `Aggiunga ${p.nome}`, onclick: () => toccaScheda(p, 1) }, "+"),
     );
   } else comando = h("button", { class: "piu", "aria-label": `Aggiunga ${p.nome}`, onclick: () => toccaScheda(p, 1) }, "+");
+  const et = etichettaScheda(p);
+  const pieno = prezzoBarrato(p);
   return h(
     "article",
     { class: `scheda${finito ? " finito" : ""}`, "data-id": p.id },
     foto(p, "foto"),
+    et ? h("span", { class: `et-off ${ET_CLASSE[et]}` }, et) : null,
     h("h4", null, p.nome),
     h(
       "div",
       { class: "pz" },
       formatoPrezzo(p.prezzoCent),
+      pieno !== null ? [" ", h("s", { class: "pieno" }, h("span", { class: "nascosto" }, "invece di "), formatoPrezzo(pieno))] : null,
       h("small", null, aPezzi(p) ? `${UNITA_PREZZO[p.unita]} · circa ${kgCirca(p.pesoMedioG)} kg l'uno` : (UNITA_PREZZO[p.unita] ?? "")),
     ),
     comando,
   );
 }
+
+const ET_CLASSE = { Antispreco: "antispreco", Offerta: "offerta", "Arrivato oggi": "arrivato" };
 
 function toccaScheda(p, direzione) {
   S.carrello = cambia(S.carrello, p, direzione);
@@ -703,6 +725,36 @@ function ordina() {
     { "aria-label": "Ordina" },
     testa("Ordina", "inizio"),
     h("label", { class: "cerca vetro" }, icona(SVG.cerca), campo),
+    h("div", { class: "foglio" }, contenuto),
+    barraCarrello(),
+  );
+}
+
+// ------------------------------------------------------------------ 2b. offerte
+function offerte() {
+  let contenuto;
+  if (!S.catalogo) contenuto = statoCatalogo();
+  else {
+    const s = sezioniOfferte(prodotti());
+    const fila = (titolo, sotto, lista, vuoto) =>
+      h(
+        "div",
+        { class: "fila-off" },
+        h("h5", { class: "sez-t" }, titolo),
+        sotto ? h("p", { class: "fila-sotto" }, sotto) : null,
+        lista.length ? h("div", { class: "prod" }, lista.map(scheda)) : h("p", { class: "fila-vuota" }, vuoto),
+      );
+    contenuto = [
+      s.antispreco.length ? fila("Antispreco di stasera", "Da ritirare in negozio oggi pomeriggio.", s.antispreco, "") : null,
+      fila("Offerte del giorno", null, s.offerte, "Oggi non ci sono offerte."),
+      fila("Arrivato oggi", null, s.arrivati, "Oggi non è ancora arrivato niente di nuovo."),
+      h("a", { class: "bott c fila-tutti", href: "#ordina" }, "Vedi tutti i prodotti"),
+    ];
+  }
+  return h(
+    "section",
+    { "aria-label": "Offerte" },
+    testa("Offerte", "inizio"),
     h("div", { class: "foglio" }, contenuto),
     barraCarrello(),
   );
@@ -857,18 +909,24 @@ function blocco() {
   if (!S.catalogo) return "Carico il catalogo…";
   if (quanti() === 0) return "Il carrello è vuoto.";
   if (S.catalogo.pausa) return S.catalogo.pausaMessaggio?.trim() || PAUSA_PREDEFINITA;
+  // antispreco: solo ritiro oggi pomeriggio; se quella fascia non c'è più l'ordine non parte
+  const s = scelte();
+  if (s.antispreco && !s.fascia) return ANTISPRECO_SENZA_FASCIA;
   // minimo del comune, sui soli prodotti: stesso testo del server
   const r = regolaScelta();
   const manca = r ? mancaAlMinimo(totaleCarrello(), r) : 0;
   return manca > 0 ? testoMinimo(r.comune, r.minimoCent, manca) : null;
 }
 
-function seg(etichetta, valori, scelto, cambiaValore) {
+function seg(etichetta, valori, scelto, cambiaValore, spenti = []) {
   return h(
     "div",
     { class: "seg", role: "radiogroup", "aria-label": etichetta },
     valori.map(([v, testo]) =>
-      h("button", { type: "button", role: "radio", "aria-checked": v === scelto ? "true" : "false", class: v === scelto ? "on" : "", onclick: () => cambiaValore(v) }, testo)
+      h("button", {
+        type: "button", role: "radio", "aria-checked": v === scelto ? "true" : "false", class: v === scelto ? "on" : "",
+        disabled: spenti.includes(v), onclick: () => cambiaValore(v),
+      }, testo)
     ),
   );
 }
@@ -961,12 +1019,15 @@ function consegna() {
   };
   allineaConsegna();
   const lista = consegne();
+  // con l'antispreco valgono ritiro e fascia di oggi pomeriggio (le scelte salvate non cambiano)
+  const s = scelte();
   dentro.append(h("h5", { class: "sez-t" }, "Come lo vuole"));
   // un negozio senza comuni di consegna fa solo ritiro: nessuna scelta da fare
   if (lista.length > 0) {
-    dentro.append(seg("Modalità", [["consegna", "Consegna a domicilio"], ["ritiro", "Ritiro in negozio"]], c.modalita, cambiaEDisegna("modalita")));
+    dentro.append(seg("Modalità", [["consegna", "Consegna a domicilio"], ["ritiro", "Ritiro in negozio"]], s.modalita, cambiaEDisegna("modalita"), s.antispreco ? ["consegna"] : []));
   }
-  if (c.modalita === "consegna") {
+  if (s.antispreco) dentro.append(h("p", { class: "riga-anti" }, RIGA_ANTISPRECO));
+  if (s.modalita === "consegna") {
     const r = regolaScelta();
     const info = [r?.costoCent > 0 ? `Consegna ${formatoPrezzo(r.costoCent)}` : null, r?.minimoCent > 0 ? `spesa minima ${formatoPrezzo(r.minimoCent)}` : null]
       .filter(Boolean).join(" · ");
@@ -988,9 +1049,10 @@ function consegna() {
     const n = S.negozio ?? S.catalogo.negozio;
     dentro.append(h("p", { class: "ok-msg" }, n ? testoRitiro(n) : "Lo prepariamo noi: passi in negozio nella fascia scelta."));
   }
-  if (chiediDati() || c.modalita === "consegna") conPrivacy(dentro);
+  if (chiediDati() || s.modalita === "consegna") conPrivacy(dentro);
 
-  const fasce = S.catalogo.fasce ?? [];
+  // con l'antispreco la fascia è fissa: si mostra solo quella di oggi pomeriggio (se non c'è più lo dice blocco())
+  const fasce = (S.catalogo.fasce ?? []).filter((f) => !s.antispreco || `${f.data}|${f.id}` === s.fascia);
   dentro.append(
     h("h5", { class: "sez-t" }, "Quando"),
     fasce.length
@@ -1001,16 +1063,16 @@ function consegna() {
           const v = `${f.data}|${f.id}`;
           return h(
             "button",
-            { type: "button", role: "radio", "aria-checked": v === c.fascia ? "true" : "false", class: `fascia${v === c.fascia ? " on" : ""}`, onclick: () => cambiaEDisegna("fascia")(v) },
+            { type: "button", role: "radio", "aria-checked": v === s.fascia ? "true" : "false", class: `fascia${v === s.fascia ? " on" : ""}`, onclick: () => cambiaEDisegna("fascia")(v) },
             h("div", null, h("b", null, f.etichetta.charAt(0).toUpperCase() + f.etichetta.slice(1)), h("span", null, f.orario)),
             h("i"),
           );
         }),
       )
-      : h("p", { class: "errore" }, "Nessuna fascia disponibile in questo momento."),
+      : s.antispreco ? "" : h("p", { class: "errore" }, "Nessuna fascia disponibile in questo momento."),
     h("h5", { class: "sez-t" }, "Pagamento"),
     seg("Pagamento", [["contanti", "Contanti"], ["pos", "POS"]], c.pagamento, cambiaEDisegna("pagamento")),
-    h("p", { style: "font:500 12.5px Figtree;color:var(--muto)" }, c.modalita === "ritiro" ? "Si paga al ritiro." : "Si paga alla consegna."),
+    h("p", { style: "font:500 12.5px Figtree;color:var(--muto)" }, s.modalita === "ritiro" ? "Si paga al ritiro." : "Si paga alla consegna."),
     campoTesto("Note per il negozio (facoltative)", "note", { area: true, max: 200, esempio: "Per esempio: citofono rotto, chiamare" }),
     // append del DOM: un null diventerebbe il testo «null»
     rigaConsegna() ?? "",
@@ -1046,8 +1108,9 @@ function controllaCampi() {
     if (c.nome.trim().length < 2) return "Scriva nome e cognome.";
     if (c.telefono.replace(/\D/g, "").length < 9) return "Scriva un numero di cellulare valido.";
   }
-  if (c.modalita === "consegna" && c.indirizzo.trim().length < 4) return "Scriva l'indirizzo per la consegna.";
-  if (!c.fascia) return "Scelga una fascia.";
+  const s = scelte();
+  if (s.modalita === "consegna" && c.indirizzo.trim().length < 4) return "Scriva l'indirizzo per la consegna.";
+  if (!s.fascia) return "Scelga una fascia.";
   return null;
 }
 
@@ -1090,13 +1153,15 @@ async function invia() {
       S.io = { cliente: r.dati.cliente, ordini: S.io?.ordini ?? [] };
       impostaNegozio(r.dati.negozio);
     }
-    const [data, fascia] = c.fascia.split("|");
+    // modalità e fascia che valgono (con l'antispreco: ritiro oggi pomeriggio)
+    const s = scelte();
+    const [data, fascia] = s.fascia.split("|");
     if (!S.idem) {
       S.idem = nuovoIdem();
       memoria.scrivi(K.idem, S.idem);
     }
     const r = await api.ordina(corpoOrdine(S.carrello, {
-      idem: S.idem, modalita: c.modalita, data, fascia, indirizzo: c.indirizzo, comune: c.comune, pagamento: c.pagamento, note: c.note,
+      idem: S.idem, modalita: s.modalita, data, fascia, indirizzo: c.indirizzo, comune: c.comune, pagamento: c.pagamento, note: c.note,
     }));
     if (r.ok) return ordineAccettato(r.dati);
     await ordineRifiutato(r);
@@ -1141,11 +1206,17 @@ async function ordineRifiutato(r) {
     S.erroreConsegna = null;
     return vai("carrello");
   }
-  if (r.stato === 409 && Array.isArray(r.extra?.fasce)) {
-    S.catalogo.fasce = r.extra.fasce;
+  if (rifiutoDaRileggere(r)) {
+    // fascia finita (alle 20:30 finisce anche l'antispreco) o antispreco che l'app non conosceva: si rilegge il
+    // catalogo, così schede, prezzi e passo consegna (ritiro forzato con l'antispreco) sono quelli di adesso
+    const g = await api.catalogo();
+    if (g.ok) S.catalogo = g.dati;
+    if (Array.isArray(r.extra?.fasce)) S.catalogo.fasce = r.extra.fasce;
     scegliFasciaValida();
     salvaConsegna();
+    // il testo del rifiuto resta per il passo consegna anche se prima si passa dal carrello
     S.erroreConsegna = r.errore;
+    if (g.ok && allineaCarrello("Qualcosa è cambiato mentre sceglieva: controlli il carrello")) return vai("carrello");
     return ridisegna();
   }
   if (r.stato === 423) {
@@ -1506,7 +1577,7 @@ function zonaElimina() {
 }
 
 // ------------------------------------------------------------------ avvio
-const SCHERMI = { inizio, ordina, carrello, consegna, conferma, ordine, profilo };
+const SCHERMI = { inizio, ordina, offerte, carrello, consegna, conferma, ordine, profilo };
 
 /** Solo in locale con ?demo=1: cliente di prova del server finto, un ordine e un carrello pieno. */
 async function preparaDemo() {

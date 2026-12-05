@@ -1,7 +1,7 @@
 // Service worker dell'app clienti: tiene in memoria i file dell'app per aprirla anche con poca rete.
 // Le chiamate alla funzione (altro dominio) non passano mai di qui: si intercettano solo i GET della stessa origine.
 // A ogni modifica dei file si cambia VERSIONE, così la cache vecchia si butta. JS e CSS arrivano comunque prima dalla rete.
-const VERSIONE = "baronessa-app-v9";
+const VERSIONE = "baronessa-app-v10";
 // le foto dei prodotti stanno in una cache a parte, che non si butta a ogni versione: sono tante e cambiano di rado
 const CACHE_FOTO = "baronessa-foto-v1";
 const FILE = [
@@ -12,6 +12,7 @@ const FILE = [
   "api.js",
   "carrello.js",
   "vetrina.js",
+  "offerte.js",
   "foto-prodotti.js",
   "manifest.webmanifest",
   "fonts/bricolage.woff2",

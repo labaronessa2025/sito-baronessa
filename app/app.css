@@ -115,6 +115,18 @@ h1,h2,h3,h4,h5,.d{font-family:Bricolage,system-ui,sans-serif}
 .scheda.finito{background:#f1f2ee;box-shadow:none}
 .scheda.finito .foto{filter:grayscale(1);opacity:.55}
 .scheda.finito h4,.scheda.finito .pz{color:#8a948c}
+/* offerte: etichetta sulla foto e prezzo pieno barrato accanto a quello effettivo */
+.et-off{position:absolute;left:18px;top:18px;z-index:2;font:800 11px/1 Figtree;letter-spacing:.02em;border-radius:8px;padding:5px 8px;box-shadow:0 4px 10px #0002}
+.et-off.offerta{background:var(--arancio);color:#fff}
+.et-off.antispreco{background:var(--bosco);color:var(--lime2)}
+.et-off.arrivato{background:var(--lime2);color:#10300f}
+.scheda .pz s.pieno{font:600 13px Figtree;color:var(--muto);text-decoration-thickness:1.5px;margin-left:2px}
+.fila-off{padding-top:14px}
+.fila-off .sez-t{padding:0 20px}
+.fila-sotto{padding:2px 20px 0;font:600 13px Figtree;color:var(--verde)}
+.fila-vuota{padding:8px 20px 4px;font:500 14px/1.4 Figtree;color:var(--muto)}
+.fila-tutti{width:auto;margin:18px 20px 0}
+.riga-anti{background:#123f2012;color:var(--bosco);border-left:4px solid var(--verde);border-radius:12px;padding:10px 12px;font:700 13.5px/1.35 Figtree}
 .finito-et{position:absolute;left:12px;bottom:14px;font:700 12px Figtree;color:var(--muto);background:#e3e6df;border-radius:9px;padding:5px 9px}
 .piu{position:absolute;right:11px;bottom:11px;width:40px;height:40px;border-radius:13px;background:var(--bosco);color:#fff;display:grid;place-items:center;font:500 22px Figtree}
 .conta{position:absolute;right:11px;left:11px;bottom:11px;height:40px;border-radius:13px;background:var(--lime);color:#10300f;display:flex;align-items:center;justify-content:space-between;font:800 14.5px Figtree;padding:0 2px;animation:pop .22s ease-out}
@@ -165,6 +177,7 @@ h1,h2,h3,h4,h5,.d{font-family:Bricolage,system-ui,sans-serif}
 .leva.no{background:#d8ddd2;box-shadow:none}.leva.no:after{right:22px}
 .seg{display:flex;background:var(--carta);border-radius:18px;padding:4px;gap:4px}
 .seg button{flex:1;min-width:0;text-align:center;font:700 13.5px/1.2 Figtree;color:var(--bosco);padding:11px 6px;border-radius:14px}
+.seg button[disabled]{color:#9aa59c;text-decoration:line-through;cursor:not-allowed}
 .seg button.on{background:linear-gradient(135deg,var(--lime2),var(--lime));color:#10300f;box-shadow:0 6px 14px #94c11f55}
 .fasce{display:flex;flex-direction:column;gap:8px}
 .fascia{display:flex;align-items:center;gap:12px;background:#fff;border:1.5px solid #dfe6d2;border-radius:18px;padding:12px 14px;text-align:left}
