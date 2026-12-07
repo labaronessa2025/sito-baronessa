@@ -128,8 +128,10 @@ export function crea({ base, memoria, fetch }) {
     // con una chiave riconosciuta il negozio è quello della chiave: il parametro si manda solo senza chiave (o con
     // una chiave rifiutata) e con un negozio scelto
     catalogo: () => chiama("GET", (!chiave || rifiutata) && negozio ? `/catalogo?negozio=${encodeURIComponent(negozio)}` : "/catalogo"),
-    /** @param {string} nome @param {string} telefono @param {string | null} [n] */
-    registra: async (nome, telefono, n) => conChiave(await chiama("POST", "/registra", conNegozio({ nome, telefono }, n))),
+    // provvisorio: true = «ordino lo stesso» senza codice; il campo si manda solo allora (senza, il server risponde come sempre)
+    /** @param {string} nome @param {string} telefono @param {string | null} [n] @param {boolean} [provvisorio] */
+    registra: async (nome, telefono, n, provvisorio = false) =>
+      conChiave(await chiama("POST", "/registra", conNegozio(provvisorio ? { nome, telefono, provvisorio: true } : { nome, telefono }, n))),
     /** @param {string} telefono @param {string} codice @param {string | null} [n] */
     ricollega: async (telefono, codice, n) => conChiave(await chiama("POST", "/ricollega", conNegozio({ telefono, codice }, n))),
     io: () => chiama("GET", "/io"),

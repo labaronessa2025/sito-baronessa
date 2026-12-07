@@ -1001,6 +1001,8 @@ function consegna() {
             ridisegna();
           },
         }),
+        h("button", { class: "bott s", type: "button", id: "senza-codice", onclick: (e) => ordinaSenzaCodice(e.currentTarget) }, "Non ho il codice: ordino lo stesso"),
+        h("p", { class: "riga-anti" }, RIGA_SENZA_CODICE),
         h("button", { class: "link", onclick: () => { S.ricollega = null; ridisegna(); } }, "Torni ai dati per l'ordine"),
       );
       return sezione;
@@ -1114,7 +1116,22 @@ function controllaCampi() {
   return null;
 }
 
-async function invia() {
+const RIGA_SENZA_CODICE =
+  "L'ordine arriva al negozio come sempre. I suoi ordini precedenti e gli indirizzi salvati tornano quando inserisce il codice, che può chiedere in cassa quando vuole.";
+const AVVISO_DA_VERIFICARE =
+  "Numero da verificare. Per ritrovare i suoi ordini precedenti e gli indirizzi salvati, chieda in cassa il codice e lo inserisca qui.";
+
+/** «Non ho il codice»: registra un profilo provvisorio con gli stessi dati e invia l'ordine come dopo una registrazione normale. */
+function ordinaSenzaCodice(tasto) {
+  if (S.inviando) return;
+  tasto.disabled = true; // un secondo clic non parte: l'idem dell'ordine resta uno solo
+  S.ricollega = null;
+  S.erroreConsegna = null;
+  ridisegna();
+  return invia(true);
+}
+
+async function invia(provvisorio = false) {
   if (S.inviando || blocco() !== null) return;
   S.erroreConsegna = controllaCampi();
   if (S.erroreConsegna) return aggiornaInvio();
@@ -1137,7 +1154,7 @@ async function invia() {
     }
     if (chiediDati()) {
       // il negozio è quello del catalogo che sta guardando
-      const r = await api.registra(c.nome.trim(), c.telefono.trim(), negozioDelCatalogo());
+      const r = await api.registra(c.nome.trim(), c.telefono.trim(), negozioDelCatalogo(), provvisorio === true);
       if (!r.ok) {
         if (r.stato === 409 && r.extra?.ricollega) {
           S.ricollega = { telefono: c.telefono.trim() };
@@ -1486,6 +1503,7 @@ function profilo() {
       h("h5", { class: "sez-t" }, "I suoi dati"),
       h("div", { class: "conferma-box" }, dato("Nome", c.nome), dato("Telefono", c.telefono), dato("Indirizzo", c.indirizzo), dato("Comune", c.comune)),
     );
+    if (c.daVerificare) dentro.append(h("div", { class: "avv", role: "status" }, h("i", { class: "ic" }, "!"), h("div", null, h("span", null, AVVISO_DA_VERIFICARE))));
   } else if (!chiediDati()) {
     if (S.esitoIo === "irraggiungibile") dentro.append(h("p", { class: "errore" }, "Non riusciamo a raggiungere il suo profilo. Riprovi fra poco."));
   } else {
@@ -1496,7 +1514,7 @@ function profilo() {
     h("h5", { class: "sez-t" }, "Ho cambiato telefono"),
     moduloRicollega({
       spiegazione: "Ha già ordinato da un altro telefono? Chieda in cassa il codice a 6 cifre e lo scriva qui con il suo numero.",
-      telefono: "",
+      telefono: S.riconosciuta && S.io?.cliente?.daVerificare ? S.io.cliente.telefono ?? "" : "",
       dopo: () => {
         ridisegna();
       },
