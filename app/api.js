@@ -38,10 +38,11 @@ export function consegnaDalProfilo(consegna, cliente) {
 }
 
 /**
+ * `copia` (nell'app: copiaChiave di nativa.js) riceve ogni chiave scritta o cancellata, per tenerne una copia fuori dal WebView.
  * @param {{ base: string; memoria: { leggi(k: string): string | null; scrivi(k: string, v: string | null): void };
- *   fetch: (url: string, init?: RequestInit) => Promise<Response> }} opz
+ *   fetch: (url: string, init?: RequestInit) => Promise<Response>; copia?: (chiave: string | null) => unknown }} opz
  */
-export function crea({ base, memoria, fetch }) {
+export function crea({ base, memoria, fetch, copia }) {
   /** @type {string | null} */
   let chiave = null;
   try {
@@ -70,6 +71,11 @@ export function crea({ base, memoria, fetch }) {
       memoria.scrivi(CHIAVE_MEMORIA, k);
     } catch {
       // memoria del browser piena o vietata: la chiave resta valida per questa sessione
+    }
+    try {
+      Promise.resolve(copia?.(k)).catch(() => {});
+    } catch {
+      // la copia è una rete di sicurezza: mai un errore
     }
   }
 
@@ -135,6 +141,8 @@ export function crea({ base, memoria, fetch }) {
     /** @param {string} telefono @param {string} codice @param {string | null} [n] */
     ricollega: async (telefono, codice, n) => conChiave(await chiama("POST", "/ricollega", conNegozio({ telefono, codice }, n))),
     io: () => chiama("GET", "/io"),
+    /** App iOS: registra il token APNs di questo telefono per le notifiche dell'ordine (401 senza chiave, 409 altro negozio). @param {string} token */
+    iscriviApp: (token) => chiama("POST", "/notifiche/app", { token }),
     /** @param {unknown} corpo */
     ordina: (corpo) => chiama("POST", "/ordine", corpo),
     /** @param {string} id */

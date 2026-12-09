@@ -3,6 +3,7 @@
 // I testi del server e del cliente entrano solo come testo (textContent), mai come HTML.
 // Il negozio (nome, paese, volto, firma) è sempre quello mandato dal server: catalogo.negozio o io.negozio.
 import { BASE_PRODUZIONE, CHIAVE_MEMORIA, consegnaDalProfilo, crea, ERRORE_RETE, esitoIo } from "./api.js";
+import { allaNotifica, apriFuori, baseApi, chiediNotifiche, copiaChiave, deveRegistrareSw, nativa, rinnovaNotifiche, ripristinaChiave } from "./nativa.js";
 import {
   aPezzi, cambia, corpoOrdine, costoConsegna, formatoPrezzo, importoCent, kgCirca, mancaAlMinimo, pezziTesto, quantitaRigaTesto,
   quantitaTesto, regolaConsegna, riconcilia, testoMinimo, totaleCent,
@@ -23,11 +24,11 @@ import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeS
 // ------------------------------------------------------------------ ambiente
 const qs = new URLSearchParams(location.search);
 const LOCALE = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-const API_LOCALE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+// dentro l'app iOS (Capacitor) la pagina si serve da capacitor://localhost: ?api= e ?demo=1 non valgono mai
+const NATIVA = nativa();
 // ?api= e ?demo=1 valgono solo con la pagina servita in locale e verso un server locale
-const apiParam = LOCALE ? qs.get("api") : null;
-const BASE = apiParam && API_LOCALE.test(apiParam) ? apiParam : BASE_PRODUZIONE;
-const DEMO = LOCALE && BASE !== BASE_PRODUZIONE && qs.get("demo") === "1";
+const BASE = baseApi(globalThis, location, qs, BASE_PRODUZIONE);
+const DEMO = !NATIVA && LOCALE && BASE !== BASE_PRODUZIONE && qs.get("demo") === "1";
 
 const memoria = {
   /** @param {string} k */
@@ -52,6 +53,8 @@ const K = {
   carrello: "baronessa.carrello", idem: "baronessa.idem", consegna: "baronessa.consegna", ultimo: "baronessa.ultimo", semplice: "baronessa.semplice",
   // ultimo negozio visto dal server: serve solo a disegnare subito il saluto alla prossima apertura
   vista: "baronessa.vistaNegozio",
+  // app iOS: il riquadro delle notifiche si propone una volta sola
+  notificheChieste: "baronessa.notifiche-chieste",
 };
 function leggiJson(k, pred) {
   try {
@@ -94,7 +97,8 @@ if (qs.get("semplice") === "1") memoria.scrivi(K.semplice, "1");
 if (qs.get("semplice") === "0") memoria.scrivi(K.semplice, null);
 document.body.classList.toggle("semplice", memoria.leggi(K.semplice) === "1");
 
-let api = crea({ base: BASE, memoria, fetch: (u, i) => fetch(u, i) });
+const nuovaApi = () => crea({ base: BASE, memoria, fetch: (u, i) => fetch(u, i), copia: copiaChiave });
+let api = nuovaApi();
 
 // il saluto si disegna subito col negozio visto l'ultima volta solo se è sicuramente quello del cliente (la sua chiave o
 // il negozio che ha scelto); senza scelta si aspetta /negozi e intanto si vede il logo. Il server poi conferma.
@@ -952,6 +956,9 @@ function campoTesto(etichetta, chiave, opz = {}) {
   );
 }
 
+/** Nell'app il collegamento esterno si apre col Browser di sistema; nel sito resta il collegamento di sempre. */
+const apriNellApp = (url) => NATIVA ? (e) => { e.preventDefault(); apriFuori(url); } : null;
+
 /**
  * Collegamento all'informativa del negozio, dove si chiedono o si mostrano i dati personali. Ogni negozio ha la sua
  * (`indirizzoPrivacy`): senza indirizzo valido il collegamento non c'è (`null`), mai l'informativa di un altro negozio.
@@ -959,7 +966,7 @@ function campoTesto(etichetta, chiave, opz = {}) {
 function linkPrivacy() {
   const url = indirizzoPrivacy(S.negozio ?? S.catalogo?.negozio);
   if (!url) return null;
-  return h("p", { class: "privacy" }, h("a", { class: "link", href: url, target: "_blank", rel: "noopener noreferrer" }, "Informativa sulla privacy"));
+  return h("p", { class: "privacy" }, h("a", { class: "link", href: url, target: "_blank", rel: "noopener noreferrer", onclick: apriNellApp(url) }, "Informativa sulla privacy"));
 }
 
 /** Aggiunge il collegamento all'informativa, se il negozio ne ha una. */
@@ -1293,6 +1300,8 @@ function moduloRicollega({ spiegazione, telefono, dopo }) {
         S.esitoIo = "riconosciuta";
         S.io = { cliente: r.dati.cliente, ordini: [] };
         impostaNegozio(r.dati.negozio);
+        // «Ho cambiato telefono» toglie al server tutte le iscrizioni alle notifiche, anche quella di questo telefono
+        rinnovaNotifiche(api).catch(() => {});
         await caricaIo();
         // con la chiave il catalogo è quello del negozio della chiave
         if (r.dati.negozio?.id && r.dati.negozio.id !== S.catalogo?.negozio?.id) await caricaCatalogo();
@@ -1369,7 +1378,8 @@ function conferma() {
       h(
         "div",
         { class: "dentro" },
-        wa ? h("a", { class: "bott p", href: wa, target: "_blank", rel: "noopener" }, "Invii il riepilogo su WhatsApp") : null,
+        NATIVA && memoria.leggi(K.notificheChieste) !== "1" ? riquadroNotifiche() : null,
+        wa ? h("a", { class: "bott p", href: wa, target: "_blank", rel: "noopener", onclick: apriNellApp(wa) }, "Invii il riepilogo su WhatsApp") : null,
         h("a", { class: "bott s", href: "#ordine", onclick: () => { S.ordineId = o.id; } }, "Segua l'ordine"),
         h("div", { class: "conferma-box" }, h("h5", null, "Riepilogo", h("span", { style: "font:700 12.5px Figtree;color:var(--verde)" }, plurale(o.righe.length, "prodotto", "prodotti"))), righeOrdine(o)),
         h("div", { class: "totale" }, h("small", null, "Totale stimato"), h("b", null, `circa ${formatoPrezzo(o.totaleStimatoCent)}`), h("span", null, "Il totale esatto arriva dopo la pesata")),
@@ -1377,6 +1387,34 @@ function conferma() {
       ),
     ),
   );
+}
+
+/** Solo nell'app, una volta sola dopo il primo ordine accettato: chiede se avvisare quando l'ordine è pronto. */
+function riquadroNotifiche() {
+  const riquadro = h("div", { class: "conferma-box", role: "group", "aria-label": "Notifiche" });
+  const chiudi = (testo) => riquadro.replaceChildren(h("p", { role: "status" }, testo));
+  const sceglie = () => memoria.scrivi(K.notificheChieste, "1");
+  riquadro.append(
+    h("h5", null, "Vuole sapere quando il suo ordine è pronto?"),
+    h(
+      "div",
+      { class: "confronta" },
+      h("button", { class: "bott c", type: "button", onclick: () => { sceglie(); riquadro.remove(); } }, "Non ora"),
+      h("button", {
+        class: "bott p",
+        type: "button",
+        onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          sceglie();
+          const esito = await chiediNotifiche(api);
+          if (esito === "ok") chiudi("Va bene: la avviseremo noi.");
+          else if (esito === "negato") chiudi("Nessun problema. Potrà attivare gli avvisi dalle Impostazioni del telefono.");
+          else riquadro.remove(); // errore (rete, altro negozio...): l'app resta in silenzio
+        },
+      }, "Sì, avvisatemi"),
+    ),
+  );
+  return riquadro;
 }
 
 // ------------------------------------------------------------------ 6. il mio ordine
@@ -1604,7 +1642,7 @@ async function preparaDemo() {
     const d = await r.json();
     if (typeof d.chiave === "string") {
       memoria.scrivi(CHIAVE_MEMORIA, d.chiave);
-      api = crea({ base: BASE, memoria, fetch: (u, i) => fetch(u, i) });
+      api = nuovaApi();
     }
   } catch {
     // server finto spento: la pagina parte come per un cliente nuovo
@@ -1640,7 +1678,21 @@ async function seminaDemo() {
   }
 }
 
+/** Il tocco su una notifica porta all'ordine (l'url del server è "./#ordine"; schermi sconosciuti → ordine). */
+function vaiDaNotifica(url) {
+  const nome = String(url).split("#")[1] ?? "";
+  vai(SCHERMI[nome] ? nome : "ordine");
+  if (schermoCorrente() === "ordine") aggiornaOrdine();
+}
+
 async function avvia() {
+  if (NATIVA) {
+    // la chiave sta anche in Preferences: se il WebView ha perso la memoria locale, torna prima della prima chiamata /io
+    if (await ripristinaChiave(memoria)) api = nuovaApi();
+    allaNotifica(vaiDaNotifica);
+    // permesso già concesso: il token può cambiare, si rinnova in silenzio a ogni apertura
+    if (api.haChiave()) rinnovaNotifiche(api).catch(() => {});
+  }
   disegna();
   if (DEMO) await preparaDemo();
   await Promise.all([caricaIo(), caricaCatalogo()]);
@@ -1651,6 +1703,6 @@ async function avvia() {
 avvia();
 
 // il service worker non serve in locale con ?api= (la cache confonderebbe le prove)
-if ("serviceWorker" in navigator && !(LOCALE && qs.has("api"))) {
+if ("serviceWorker" in navigator && deveRegistrareSw(globalThis, location, qs)) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }

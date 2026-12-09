@@ -27,7 +27,7 @@ h1,h2,h3,h4,h5,.d{font-family:Bricolage,system-ui,sans-serif}
 #app{position:relative;z-index:1;max-width:var(--largo);margin:0 auto;min-height:100vh;min-height:100dvh;overflow-x:clip}
 #schermo{display:block;min-height:100vh;min-height:100dvh;outline:none;position:relative}
 .nojs{color:#fff;padding:40px 20px;font:500 16px Figtree}
-.entra{animation:entra .38s cubic-bezier(.2,.8,.2,1) both}
+.entra{animation:entra .38s cubic-bezier(.2,.8,.2,1) backwards}
 @keyframes entra{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 
 .frutto{position:absolute;filter:drop-shadow(0 22px 22px #0009);pointer-events:none;user-select:none}

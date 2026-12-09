@@ -24,6 +24,11 @@
   <noscript><p class="nojs">Per ordinare serve JavaScript attivo nel browser.</p></noscript>
 </div>
 <div id="sovra" aria-live="polite"></div>
+<script>
+// solo nell'app iOS: www/sviluppo.js (scritto da prepara-www.sh --sviluppo, mai nelle build normali) imposta SVILUPPO_API.
+// Nel sito pubblicato la riga non fa nulla, quindi nessuna richiesta e nessun errore in console.
+if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) document.write('<script src="sviluppo.js" onerror="void 0"><\/script>');
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
