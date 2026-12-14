@@ -2,7 +2,11 @@
 // più la scelta del negozio quando ce n'è più di uno acceso e il cliente non ha ancora la chiave.
 // I testi del server e del cliente entrano solo come testo (textContent), mai come HTML.
 // Il negozio (nome, paese, volto, firma) è sempre quello mandato dal server: catalogo.negozio o io.negozio.
-import { BASE_PRODUZIONE, CHIAVE_MEMORIA, consegnaDalProfilo, crea, ERRORE_RETE, esitoIo } from "./api.js";
+import { BASE_PRODUZIONE, CHIAVE_MEMORIA, consegnaDalProfilo, crea, ERRORE_GENERICO, ERRORE_RETE, esitoIo } from "./api.js";
+import {
+  avvisoAttivo, CHIAVE_CONSENSO, cambiaPreferenza, interruttori, mostraAvvisami, mostraInterruttori, preferenzeDaIo, registraConsenso, riprovaConsenso,
+  notaPush, preferenzeConAvvisami, schermoDaNotifica, TESTO_BLOCCATE, TESTO_RIQUADRO, preferenzeAttuali, ioConOrdine, ioConCliente,
+} from "./notifiche.js";
 import { allaNotifica, apriFuori, baseApi, chiediNotifiche, copiaChiave, deveRegistrareSw, nativa, rinnovaNotifiche, ripristinaChiave } from "./nativa.js";
 import {
   aPezzi, cambia, corpoOrdine, costoConsegna, formatoPrezzo, importoCent, kgCirca, mancaAlMinimo, pezziTesto, quantitaRigaTesto,
@@ -55,6 +59,8 @@ const K = {
   vista: "baronessa.vistaNegozio",
   // app iOS: il riquadro delle notifiche si propone una volta sola
   notificheChieste: "baronessa.notifiche-chieste",
+  // app iOS: il cliente ha detto sì ma le preferenze non sono ancora arrivate al server (si riprova a ogni apertura)
+  consenso: CHIAVE_CONSENSO,
 };
 function leggiJson(k, pred) {
   try {
@@ -90,6 +96,8 @@ const S = {
   erroreConsegna: null,
   ricollega: null, // { telefono } se il numero ha già un profilo
   filtro: { testo: "", categoria: "Tutti" },
+  esitoPush: null, // ultimo esito di chiediNotifiche in questa sessione: "ok", "negato", "errore" o null
+  iscritto: false, // app iOS: il token di questo telefono è registrato sul server (in questa sessione)
 };
 if (typeof S.carrello !== "object" || Array.isArray(S.carrello)) S.carrello = {};
 
@@ -614,11 +622,28 @@ function foto(p, cls) {
   );
 }
 
-function scheda(p) {
+function scheda(p, nota) {
   const voce = S.carrello[p.id];
   const finito = !p.disponibile;
+  const conAvvisami = mostraAvvisami(NATIVA, S.riconosciuta, p);
   let comando;
-  if (finito) comando = h("span", { class: "finito-et" }, "Finito per oggi");
+  if (finito) {
+    comando = [h("span", { class: "finito-et" }, "Finito per oggi")];
+    if (conAvvisami) {
+      const attivo = avvisoAttivo(S.io, p.id);
+      comando.push(
+        h("button", {
+          class: `avvisami${attivo ? " on" : ""}`,
+          type: "button",
+          "aria-pressed": attivo ? "true" : "false",
+          onclick: (e) => toccaAvvisami(p, e.currentTarget),
+        }, attivo ? "Avviso attivo" : "Avvisami"),
+        nota || (attivo ? notaPush(S.esitoPush, S.iscritto) : null)
+          ? h("small", { class: "avv-nota", role: "status" }, nota || notaPush(S.esitoPush, S.iscritto))
+          : null,
+      );
+    }
+  }
   else if (voce) {
     comando = h(
       "div",
@@ -632,7 +657,7 @@ function scheda(p) {
   const pieno = prezzoBarrato(p);
   return h(
     "article",
-    { class: `scheda${finito ? " finito" : ""}`, "data-id": p.id },
+    { class: `scheda${finito ? " finito" : ""}${conAvvisami ? " con-avv" : ""}`, "data-id": p.id },
     foto(p, "foto"),
     et ? h("span", { class: `et-off ${ET_CLASSE[et]}` }, et) : null,
     h("h4", null, p.nome),
@@ -645,6 +670,50 @@ function scheda(p) {
     ),
     comando,
   );
+}
+
+/** Solo nell'app: «Avvisami» sulla scheda di un prodotto finito. La richiesta si registra anche se il permesso è negato. */
+async function toccaAvvisami(p, tasto) {
+  tasto.disabled = true;
+  let nota = null;
+  try {
+    if (avvisoAttivo(S.io, p.id)) {
+      const r = await api.togliAvvisami(p.id);
+      if (r.ok) S.io.avvisami = S.io.avvisami.filter((id) => id !== p.id);
+      else nota = r.errore;
+    } else {
+      // un tocco su «Avvisami» è una richiesta esplicita: se la preferenza è spenta si accende (le altre due restano,
+      // il server le tiene). Se /io non le portava si rileggono prima: mai un salvataggio da valori inventati.
+      const attuali = await preferenzeAttuali(S.io, api);
+      let salvato = attuali.ok;
+      if (!attuali.ok) nota = attuali.errore;
+      else if (S.io) S.io.notifiche = attuali.preferenze;
+      const nuove = attuali.ok ? preferenzeConAvvisami(attuali.preferenze) : null;
+      if (nuove) {
+        memoria.scrivi(K.consenso, null); // la scelta di adesso vale più di un consenso vecchio ancora da salvare
+        const r = await api.salvaPreferenze(nuove);
+        if (r.ok) S.io.notifiche = r.dati?.preferenze ?? { ...attuali.preferenze, ...nuove };
+        else {
+          salvato = false;
+          nota = r.errore;
+        }
+      }
+      if (salvato) {
+        if (!S.iscritto) {
+          const esito = await chiediNotifiche(api);
+          S.esitoPush = esito;
+          if (esito === "ok") S.iscritto = true;
+        }
+        // la richiesta si registra comunque: l'avviso parte appena il permesso c'è (la nota fissa dice perché non ancora)
+        const r = await api.avvisami(p.id);
+        if (r.ok) S.io.avvisami = [...new Set([...(S.io.avvisami ?? []), p.id])];
+        else nota = r.errore;
+      }
+    }
+  } finally {
+    const vecchia = main.querySelector(`.scheda[data-id="${CSS.escape(p.id)}"]`);
+    if (vecchia) vecchia.replaceWith(scheda(p, nota));
+  }
 }
 
 const ET_CLASSE = { Antispreco: "antispreco", Offerta: "offerta", "Arrivato oggi": "arrivato" };
@@ -684,7 +753,7 @@ function filtrati() {
 function grigliaProdotti() {
   const lista = filtrati();
   if (lista.length === 0) return h("p", { class: "vuoto-msg" }, "Nessun prodotto con questo nome. Provi con un'altra parola.");
-  return h("div", { class: "prod" }, lista.map(scheda));
+  return h("div", { class: "prod" }, lista.map((p) => scheda(p)));
 }
 
 function ordina() {
@@ -746,7 +815,7 @@ function offerte() {
         { class: "fila-off" },
         h("h5", { class: "sez-t" }, titolo),
         sotto ? h("p", { class: "fila-sotto" }, sotto) : null,
-        lista.length ? h("div", { class: "prod" }, lista.map(scheda)) : h("p", { class: "fila-vuota" }, vuoto),
+        lista.length ? h("div", { class: "prod" }, lista.map((p) => scheda(p))) : h("p", { class: "fila-vuota" }, vuoto),
       );
     contenuto = [
       s.antispreco.length ? fila("Antispreco di stasera", "Da ritirare in negozio oggi pomeriggio.", s.antispreco, "") : null,
@@ -1174,7 +1243,7 @@ async function invia(provvisorio = false) {
       }
       S.riconosciuta = true;
       S.esitoIo = "riconosciuta";
-      S.io = { cliente: r.dati.cliente, ordini: S.io?.ordini ?? [] };
+      S.io = ioConCliente(S.io, r.dati.cliente);
       impostaNegozio(r.dati.negozio);
     }
     // modalità e fascia che valgono (con l'antispreco: ritiro oggi pomeriggio)
@@ -1208,8 +1277,8 @@ function ordineAccettato(dati) {
   memoria.scrivi(K.idem, null);
   S.erroreConsegna = null;
   S.ordineId = dati.ordine.id;
-  const altri = (S.io?.ordini ?? []).filter((o) => o.id !== dati.ordine.id);
-  S.io = { cliente: S.io?.cliente ?? null, ordini: [dati.ordine, ...altri] };
+  // notifiche e avvisami restano: un S.io senza notifiche farebbe credere spente le preferenze
+  S.io = ioConOrdine(S.io, dati.ordine);
   vai("conferma");
 }
 
@@ -1301,7 +1370,7 @@ function moduloRicollega({ spiegazione, telefono, dopo }) {
         S.io = { cliente: r.dati.cliente, ordini: [] };
         impostaNegozio(r.dati.negozio);
         // «Ho cambiato telefono» toglie al server tutte le iscrizioni alle notifiche, anche quella di questo telefono
-        rinnovaNotifiche(api).catch(() => {});
+        rinnovaNotifiche(api).then((e) => { if (e === "ok") S.iscritto = true; }).catch(() => {});
         await caricaIo();
         // con la chiave il catalogo è quello del negozio della chiave
         if (r.dati.negozio?.id && r.dati.negozio.id !== S.catalogo?.negozio?.id) await caricaCatalogo();
@@ -1389,17 +1458,21 @@ function conferma() {
   );
 }
 
-/** Solo nell'app, una volta sola dopo il primo ordine accettato: chiede se avvisare quando l'ordine è pronto. */
+/**
+ * Solo nell'app, una volta sola dopo il primo ordine accettato: chiede se avvisare (ordine pronto, offerte e arrivi).
+ * Al sì le preferenze si salvano tutte accese; il segno «consenso da salvare» non si perde se la rete manca.
+ */
 function riquadroNotifiche() {
   const riquadro = h("div", { class: "conferma-box", role: "group", "aria-label": "Notifiche" });
   const chiudi = (testo) => riquadro.replaceChildren(h("p", { role: "status" }, testo));
   const sceglie = () => memoria.scrivi(K.notificheChieste, "1");
   riquadro.append(
-    h("h5", null, "Vuole sapere quando il suo ordine è pronto?"),
+    h("h5", null, TESTO_RIQUADRO.titolo),
+    h("p", null, TESTO_RIQUADRO.testo),
     h(
       "div",
       { class: "confronta" },
-      h("button", { class: "bott c", type: "button", onclick: () => { sceglie(); riquadro.remove(); } }, "Non ora"),
+      h("button", { class: "bott c", type: "button", onclick: () => { sceglie(); riquadro.remove(); } }, TESTO_RIQUADRO.annulla),
       h("button", {
         class: "bott p",
         type: "button",
@@ -1407,14 +1480,27 @@ function riquadroNotifiche() {
           e.currentTarget.disabled = true;
           sceglie();
           const esito = await chiediNotifiche(api);
-          if (esito === "ok") chiudi("Va bene: la avviseremo noi.");
-          else if (esito === "negato") chiudi("Nessun problema. Potrà attivare gli avvisi dalle Impostazioni del telefono.");
+          S.esitoPush = esito;
+          if (esito === "ok") {
+            S.iscritto = true;
+            chiudi(TESTO_RIQUADRO.fatto);
+            // il segno resta se la rete non c'è: si riprova a ogni apertura
+            if (await registraConsenso(api, memoria) && S.io) S.io.notifiche = { offerte: true, ordine: true, avvisami: true };
+          } else if (esito === "negato") chiudi(TESTO_RIQUADRO.negato);
           else riquadro.remove(); // errore (rete, altro negozio...): l'app resta in silenzio
         },
-      }, "Sì, avvisatemi"),
+      }, TESTO_RIQUADRO.conferma),
     ),
   );
   return riquadro;
+}
+
+/** Riprova il consenso rimasto da salvare (mai il permesso del telefono); a riuscita rilegge /io e, nel profilo, ridisegna. */
+async function riprovaConsensoSalvato() {
+  if (!NATIVA || !api.haChiave()) return;
+  if (!(await riprovaConsenso(api, memoria))) return;
+  await caricaIo();
+  if (schermoCorrente() === "profilo") ridisegna();
 }
 
 // ------------------------------------------------------------------ 6. il mio ordine
@@ -1557,12 +1643,86 @@ function profilo() {
         ridisegna();
       },
     }),
+    ...(mostraInterruttori(NATIVA, S.riconosciuta) ? [h("h5", { class: "sez-t" }, "Notifiche"), sezioneNotifiche()] : []),
     h("h5", { class: "sez-t" }, "Lettura"),
     levaSemplice(),
   );
+  if (mostraInterruttori(NATIVA, S.riconosciuta)) riprovaConsensoSalvato();
   if (S.riconosciuta) dentro.append(h("h5", { class: "sez-t" }, "Il mio profilo"), zonaElimina());
   sezione.append(h("div", { class: "foglio" }, dentro));
   return sezione;
+}
+
+/**
+ * Tre interruttori (app e profilo riconosciuto): ogni cambio manda solo la scelta toccata (il server tiene le altre). Se
+ * /io non portava le preferenze si leggono prima di disegnarli: mai interruttori su valori inventati.
+ */
+function sezioneNotifiche() {
+  const note = preferenzeDaIo(S.io);
+  if (note) return interruttoriNotifiche(note);
+  const posto = h("div", null, h("p", { class: "vuoto-msg" }, "Carico le sue notifiche…"));
+  preferenzeAttuali(S.io, api).then((a) => {
+    if (!a.ok) return posto.replaceChildren(h("p", { class: "errore" }, a.errore));
+    if (S.io) S.io.notifiche = a.preferenze;
+    posto.replaceChildren(interruttoriNotifiche(a.preferenze));
+  });
+  return posto;
+}
+
+/** @param {{ offerte: boolean; ordine: boolean; avvisami: boolean }} iniziali */
+function interruttoriNotifiche(iniziali) {
+  let p = iniziali;
+  const msg = h("div", { role: "alert" });
+  const righe = interruttori(p).map((v) => {
+    const leva = h("span", { class: `leva${v.acceso ? "" : " no"}` });
+    const tasto = h(
+      "button",
+      {
+        class: "leva-r conferma-box",
+        style: "flex-direction:row",
+        role: "switch",
+        "aria-checked": v.acceso ? "true" : "false",
+        onclick: async () => {
+          const ora = tasto.getAttribute("aria-checked") !== "true";
+          const metti = (x) => {
+            tasto.setAttribute("aria-checked", x ? "true" : "false");
+            leva.classList.toggle("no", !x);
+          };
+          msg.replaceChildren();
+          tasto.disabled = true;
+          try {
+            if (ora && !S.iscritto) {
+              const esito = await chiediNotifiche(api);
+              S.esitoPush = esito;
+              if (esito === "ok") S.iscritto = true;
+              else {
+                msg.replaceChildren(h("p", { class: "errore" }, esito === "negato" ? TESTO_BLOCCATE : ERRORE_GENERICO));
+                return; // l'interruttore resta spento
+              }
+            }
+            const nuove = cambiaPreferenza(p, v.chiave, ora);
+            metti(ora);
+            // il segno si toglie all'inizio del salvataggio: un tentativo lento non può sovrascrivere questa scelta
+            memoria.scrivi(K.consenso, null);
+            const r = await api.salvaPreferenze({ [v.chiave]: ora });
+            if (!r.ok) {
+              metti(!ora);
+              msg.replaceChildren(h("p", { class: "errore" }, r.errore));
+              return;
+            }
+            p = r.dati?.preferenze ?? nuove;
+            if (S.io) S.io.notifiche = p;
+          } finally {
+            tasto.disabled = false;
+          }
+        },
+      },
+      h("span", null, v.testo),
+      leva,
+    );
+    return tasto;
+  });
+  return h("div", { style: "display:flex;flex-direction:column;gap:8px" }, righe, msg);
 }
 
 function levaSemplice() {
@@ -1678,10 +1838,9 @@ async function seminaDemo() {
   }
 }
 
-/** Il tocco su una notifica porta all'ordine (l'url del server è "./#ordine"; schermi sconosciuti → ordine). */
+/** Il tocco su una notifica porta alla sezione dell'url ("./#ordine", "./#offerte", "./#ordina"; sconosciuti → ordine). */
 function vaiDaNotifica(url) {
-  const nome = String(url).split("#")[1] ?? "";
-  vai(SCHERMI[nome] ? nome : "ordine");
+  vai(schermoDaNotifica(url, SCHERMI));
   if (schermoCorrente() === "ordine") aggiornaOrdine();
 }
 
@@ -1691,13 +1850,15 @@ async function avvia() {
     if (await ripristinaChiave(memoria)) api = nuovaApi();
     allaNotifica(vaiDaNotifica);
     // permesso già concesso: il token può cambiare, si rinnova in silenzio a ogni apertura
-    if (api.haChiave()) rinnovaNotifiche(api).catch(() => {});
+    if (api.haChiave()) rinnovaNotifiche(api).then((e) => { if (e === "ok") S.iscritto = true; }).catch(() => {});
   }
   disegna();
   if (DEMO) await preparaDemo();
   await Promise.all([caricaIo(), caricaCatalogo()]);
   if (DEMO) await seminaDemo();
   ridisegna();
+  // consenso rimasto da salvare (rete giù all'ultimo sì): si riprova a ogni apertura, senza chiedere il permesso
+  riprovaConsensoSalvato();
   if (schermoCorrente() === "ordine") timer ??= setInterval(aggiornaOrdine, 30000);
 }
 avvia();

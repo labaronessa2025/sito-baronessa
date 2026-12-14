@@ -143,6 +143,14 @@ export function crea({ base, memoria, fetch, copia }) {
     io: () => chiama("GET", "/io"),
     /** App iOS: registra il token APNs di questo telefono per le notifiche dell'ordine (401 senza chiave, 409 altro negozio). @param {string} token */
     iscriviApp: (token) => chiama("POST", "/notifiche/app", { token }),
+    // notifiche scelte dal cliente (solo app): tre booleani sempre insieme; «Avvisami» per un prodotto finito
+    preferenze: () => chiama("GET", "/notifiche/preferenze"),
+    /** @param {{ offerte: boolean; ordine: boolean; avvisami: boolean }} p */
+    salvaPreferenze: (p) => chiama("POST", "/notifiche/preferenze", p),
+    /** @param {string} prodottoId */
+    avvisami: (prodottoId) => chiama("POST", "/avvisami", { prodottoId }),
+    /** @param {string} prodottoId */
+    togliAvvisami: (prodottoId) => chiama("DELETE", "/avvisami", { prodottoId }),
     /** @param {unknown} corpo */
     ordina: (corpo) => chiama("POST", "/ordine", corpo),
     /** @param {string} id */
