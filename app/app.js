@@ -2,6 +2,7 @@
 // più la scelta del negozio quando ce n'è più di uno acceso e il cliente non ha ancora la chiave.
 // I testi del server e del cliente entrano solo come testo (textContent), mai come HTML.
 // Il negozio (nome, paese, volto, firma) è sempre quello mandato dal server: catalogo.negozio o io.negozio.
+// La sezione Negozio (#negozio: contatti, storie, banco in foto) si legge da GET /negozio a ogni apertura.
 import { BASE_PRODUZIONE, CHIAVE_MEMORIA, consegnaDalProfilo, crea, ERRORE_GENERICO, ERRORE_RETE, esitoIo } from "./api.js";
 import {
   avvisoAttivo, CHIAVE_CONSENSO, cambiaPreferenza, interruttori, mostraAvvisami, mostraInterruttori, preferenzeDaIo, registraConsenso, riprovaConsenso,
@@ -24,6 +25,11 @@ import {
   testoTasto,
 } from "./offerte.js";
 import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
+import {
+  bordiCartellino, cartelliniVisibili, conProvenienza, conservazioneDi, diStagione, esitoRilettura, finito as eFinito, ingredientiDaAggiungere, linkContatti, meseRoma, passiIngrediente, ricetteDelMese,
+  saluto, storieDi, testoAggiunti, testoRichiesta,
+} from "./negozio.js";
+import { LABORATORIO, RICETTE, SALUTI, STAGIONI } from "./contenuti.js";
 
 // ------------------------------------------------------------------ ambiente
 const qs = new URLSearchParams(location.search);
@@ -98,6 +104,9 @@ const S = {
   filtro: { testo: "", categoria: "Tutti" },
   esitoPush: null, // ultimo esito di chiediNotifiche in questa sessione: "ok", "negato", "errore" o null
   iscritto: false, // app iOS: il token di questo telefono è registrato sul server (in questa sessione)
+  sezione: null, // GET /negozio: { negozio, apertura, banco, storie }; null finché non risponde
+  erroreSezione: null,
+  bancoIndice: 0, // foto del banco in vista: resta allo stesso punto quando lo schermo si ridisegna
 };
 if (typeof S.carrello !== "object" || Array.isArray(S.carrello)) S.carrello = {};
 
@@ -159,6 +168,9 @@ const SVG = {
   cerca: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   spunta: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#10300f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   tessera: '<svg class="frutto" style="right:10px;top:46px;transform:rotate(8deg)" width="112" height="84" viewBox="0 0 112 84"><rect x="2" y="2" width="108" height="72" rx="14" fill="#123f20"/><rect x="2" y="2" width="108" height="72" rx="14" fill="none" stroke="#ffffff55"/><path d="M18 34l6-12 8 9 8-13 8 13 8-9 6 12z" fill="#c6ec4f"/><rect x="18" y="38" width="44" height="5" rx="2.5" fill="#c6ec4f"/><rect x="18" y="54" width="60" height="5" rx="2.5" fill="#ffffff55"/><rect x="82" y="46" width="18" height="18" rx="4" fill="#fff"/></svg>',
+  telefono: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h3.2l1.6 4.3-2.1 1.4a11.5 11.5 0 0 0 7.1 7.1l1.4-2.1 4.3 1.6V19a1.8 1.8 0 0 1-1.9 1.8C10.6 20.3 3.7 13.4 3.2 5.4A1.8 1.8 0 0 1 5 3.5z"/></svg>',
+  chat: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6a8.4 8.4 0 0 1-12.3 7.5L3.5 20.5l1.4-4.5a8.4 8.4 0 1 1 15.6-4.4z"/><path d="M9 9.5c.3 2.3 2.2 4.4 5 5.2"/></svg>',
+  mappa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>',
   foglia: '<svg class="foglia" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19c0-8 6-14 15-14 0 9-6 15-14 15"/><path d="M5 19l8-8"/></svg>',
 };
 
@@ -299,6 +311,12 @@ async function caricaCatalogo(ripetuto = false) {
   }
   if (r.ok) {
     S.scelta = null;
+    // banco e storie sono del negozio: con un negozio diverso (ricollegamento, chiave di un altro negozio) si rileggono
+    if (S.sezione && S.sezione.negozio?.id !== r.dati.negozio?.id) {
+      S.sezione = null;
+      S.erroreSezione = null;
+      if (schermoCorrente() === "negozio") caricaSezione();
+    }
     S.catalogo = r.dati;
     impostaNegozio(r.dati.negozio);
     allineaCarrello("Il carrello è stato aggiornato");
@@ -319,6 +337,29 @@ async function caricaCatalogo(ripetuto = false) {
     S.erroreCatalogo = r.errore;
   }
   ridisegna();
+}
+
+/**
+ * Rilettura del catalogo in sottofondo, all'apertura di Negozio e al ritorno in primo piano: i cartellini prendono prezzo e
+ * «Finito» dal catalogo, che non deve restare quello dell'avvio. Solo con un catalogo già caricato (il primo caricamento
+ * è di caricaCatalogo), una alla volta; un errore lascia i dati di prima, e si ridisegna solo se qualcosa è cambiato.
+ */
+let riletturaInCorso = null;
+function rileggiCatalogo() {
+  if (!S.catalogo || S.scelta || riletturaInCorso) return riletturaInCorso;
+  riletturaInCorso = (async () => {
+    const r = await api.catalogo();
+    const esito = esitoRilettura(S.catalogo, r, !r.ok && rispostaChiedeScelta(r));
+    if (esito === "ricarica") return caricaCatalogo();
+    if (esito !== "aggiorna") return;
+    S.catalogo = r.dati;
+    impostaNegozio(r.dati.negozio);
+    allineaCarrello("Il carrello è stato aggiornato");
+    scegliFasciaValida();
+    allineaConsegna();
+    ridisegna();
+  })().catch(() => {}).finally(() => (riletturaInCorso = null));
+  return riletturaInCorso;
 }
 
 /**
@@ -398,6 +439,13 @@ function disegna() {
     memoria.scrivi(K.idem, S.idem);
   }
   if ((nome === "consegna" || nome === "profilo") && api.haChiave() && !S.riconosciuta && S.esitoIo !== "sconosciuta") riprovaProfilo();
+  // la sezione Negozio si rilegge a ogni apertura (storie e banco cambiano durante il giorno), e con lei il catalogo da
+  // cui i cartellini prendono prezzo e «Finito»
+  if (nome === "negozio") {
+    S.bancoIndice = 0;
+    caricaSezione();
+    rileggiCatalogo();
+  }
   const el = schermo(nome);
   el.classList.add("entra");
   main.replaceChildren(el);
@@ -430,9 +478,9 @@ function testa(titolo, indietro, destra) {
 // ------------------------------------------------------------------ foglio «In arrivo»
 const IN_ARRIVO = {
   Tessera: "La tessera con timbri e premi arriva presto nell'app.",
-  Negozio: "Il negozio in foto, con i cartellini da toccare, arriva presto nell'app.",
 };
 function apriFoglio(nome) {
+  chiudiFoglio();
   const chiudi = () => chiudiFoglio();
   const velo = h(
     "div",
@@ -450,7 +498,12 @@ function apriFoglio(nome) {
   sovra.replaceChildren(velo);
   velo.querySelector(".bott.c").focus();
 }
+// ciò che il livello sopra lo schermo lascia acceso (il tempo delle storie, i tasti freccia): si spegne alla chiusura
+let pulisciSovra = null;
 function chiudiFoglio() {
+  const pulisci = pulisciSovra;
+  pulisciSovra = null;
+  pulisci?.();
   sovra.replaceChildren();
 }
 document.addEventListener("keydown", (e) => {
@@ -466,10 +519,15 @@ const STATO_FRASE = {
 };
 const STATO_BARRA = { inviato: 14, in_preparazione: 42, pronto: 70, in_consegna: 88 };
 
-function inizio() {
-  const nome = S.riconosciuta
+/** Nome breve del cliente per il saluto: dal profilo, o dai dati di consegna se la chiave c'è; altrimenti "". */
+function nomeCliente() {
+  return S.riconosciuta
     ? nomeBreve(S.io?.cliente?.nome)
     : api.haChiave() && S.esitoIo !== "sconosciuta" ? nomeBreve(S.consegna.nome) : "";
+}
+
+function inizio() {
+  const nome = nomeCliente();
   const o = ordineAperto();
   const n = prodotti().length;
   const tasto = (cls, titolo, sotto, pill, extra, azione) =>
@@ -512,11 +570,11 @@ function inizio() {
         icona(SVG.tessera), () => apriFoglio("Tessera")),
       // la foto del banco è di un solo negozio: altrove la scheda resta senza foto, con un frutto come le altre
       fotoBanco(S.negozio)
-        ? tasto("t4 banco", "Negozio", "Il banco in foto", h("span", { class: "pill vetro" }, "In arrivo"),
-          h("div", { class: "cerchio", "aria-hidden": "true" }, "›"), () => apriFoglio("Negozio"))
-        : tasto("t4", "Negozio", "Il negozio in foto", h("span", { class: "pill vetro" }, "In arrivo"),
+        ? tasto("t4 banco", "Negozio", "Il banco in foto", null,
+          h("div", { class: "cerchio", "aria-hidden": "true" }, "›"), () => vai("negozio"))
+        : tasto("t4", "Negozio", "Il negozio in foto", null,
           [h("img", { class: "frutto", src: "img/zucca.webp", alt: "", style: "width:150px;right:-26px;top:46px;transform:rotate(-8deg)" }),
-            h("div", { class: "cerchio", "aria-hidden": "true" }, "›")], () => apriFoglio("Negozio")),
+            h("div", { class: "cerchio", "aria-hidden": "true" }, "›")], () => vai("negozio")),
     ),
     o ? fasciaOrdine(o) : null,
   );
@@ -560,6 +618,8 @@ function sceltaSchermo() {
     S.scelta = null;
     S.negozio = null; // il volto e la firma arrivano col catalogo del negozio scelto
     S.catalogo = null;
+    S.sezione = null; // banco e storie sono del negozio scelto
+    S.erroreSezione = null;
     vai("inizio");
     caricaCatalogo();
   };
@@ -624,7 +684,7 @@ function foto(p, cls) {
 
 function scheda(p, nota) {
   const voce = S.carrello[p.id];
-  const finito = !p.disponibile;
+  const finito = eFinito(p);
   const conAvvisami = mostraAvvisami(NATIVA, S.riconosciuta, p);
   let comando;
   if (finito) {
@@ -672,8 +732,11 @@ function scheda(p, nota) {
   );
 }
 
-/** Solo nell'app: «Avvisami» sulla scheda di un prodotto finito. La richiesta si registra anche se il permesso è negato. */
-async function toccaAvvisami(p, tasto) {
+/**
+ * Solo nell'app: «Avvisami» sulla scheda di un prodotto finito. La richiesta si registra anche se il permesso è negato.
+ * `dopo(nota)` ridisegna chi ha il tasto (la scheda in basso del banco); senza, si ridisegna la scheda di Ordina.
+ */
+async function toccaAvvisami(p, tasto, dopo) {
   tasto.disabled = true;
   let nota = null;
   try {
@@ -711,8 +774,11 @@ async function toccaAvvisami(p, tasto) {
       }
     }
   } finally {
-    const vecchia = main.querySelector(`.scheda[data-id="${CSS.escape(p.id)}"]`);
-    if (vecchia) vecchia.replaceWith(scheda(p, nota));
+    if (dopo) dopo(nota);
+    else {
+      const vecchia = main.querySelector(`.scheda[data-id="${CSS.escape(p.id)}"]`);
+      if (vecchia) vecchia.replaceWith(scheda(p, nota));
+    }
   }
 }
 
@@ -727,6 +793,11 @@ function toccaScheda(p, direzione) {
     vecchia.replaceWith(nuova);
     nuova.querySelector(".conta button:last-child, .piu")?.focus({ preventScroll: true });
   }
+  aggiornaBarra();
+}
+
+/** Rimette la barra del carrello in fondo allo schermo dopo un cambio di quantità (senza ridisegnare). */
+function aggiornaBarra() {
   main.querySelector(".carrello")?.remove();
   const barra = barraCarrello();
   if (barra) main.firstElementChild?.append(barra);
@@ -1792,8 +1863,562 @@ function zonaElimina() {
   return zona;
 }
 
+// ------------------------------------------------------------------ 8. negozio
+/**
+ * GET /negozio, una richiesta alla volta. Se risponde con un errore restano i dati di prima (se ci sono). Si ridisegna solo
+ * se qualcosa è cambiato: così una riapertura non cancella ciò che il cliente sta scrivendo e le foto non lampeggiano.
+ */
+let sezioneInCorso = null;
+function caricaSezione() {
+  if (!sezioneInCorso) sezioneInCorso = chiediSezione().finally(() => (sezioneInCorso = null));
+  return sezioneInCorso;
+}
+async function chiediSezione() {
+  const prima = JSON.stringify([S.sezione, S.erroreSezione]);
+  S.erroreSezione = null;
+  const r = await api.negozio();
+  if (r.ok) S.sezione = r.dati;
+  else if (!S.sezione) S.erroreSezione = r.errore;
+  if (schermoCorrente() === "negozio" && JSON.stringify([S.sezione, S.erroreSezione]) !== prima) ridisegna();
+}
+
+const FOTO_SERVER = /^https?:\/\/[^\s]+$/i;
+/** Foto del banco con indirizzo e misure valide; la proporzione è quella della foto, così i cartellini restano al loro posto. */
+function fotoDelBanco() {
+  const b = S.sezione?.banco;
+  if (!Array.isArray(b)) return [];
+  return b
+    .filter((f) => f && typeof f.url === "string" && FOTO_SERVER.test(f.url))
+    .map((f) => ({ ...f, larghezza: f.larghezza > 0 ? f.larghezza : 4, altezza: f.altezza > 0 ? f.altezza : 3 }));
+}
+/** Storie con una foto valida, dalla più nuova. */
+const storieValide = (categoria) => storieDi(S.sezione?.storie, categoria).filter((s) => typeof s?.url === "string" && FOTO_SERVER.test(s.url));
+
+const IMMAGINE_LAB = "img/prodotti/insalata-mista-pronta.webp";
+const IMMAGINE_RICETTE = "img/prodotti/minestrone-pulito-e-tagliato.webp";
+
+function schermoNegozio() {
+  const foto = fotoDelBanco();
+  const indice = Math.min(S.bancoIndice, Math.max(0, foto.length - 1));
+  const contatore = foto.length
+    ? h("span", { class: "pill vetro banco-n", "aria-live": "polite" }, `Banco ${indice + 1} di ${foto.length}`)
+    : null;
+  let corpo;
+  if (S.sezione) corpo = [riquadroContatti(), foto.length ? bancoInFoto(foto, indice, contatore) : null, riquadroRichiesta()];
+  else if (S.erroreSezione) {
+    corpo = h(
+      "div",
+      { class: "neg-stato" },
+      h("p", { class: "errore", role: "alert" }, S.erroreSezione),
+      h("button", { class: "bott p", onclick: () => { S.erroreSezione = null; ridisegna(); caricaSezione(); } }, "Riprovi"),
+    );
+  } else corpo = h("p", { class: "neg-stato carica" }, "Carico il negozio…");
+  return h(
+    "section",
+    { class: "negozio", "aria-label": "Negozio" },
+    testa("Negozio", "inizio", contatore),
+    cerchiNegozio(),
+    corpo,
+    barraCarrello(),
+  );
+}
+
+/**
+ * Riga dei cerchi: il titolare apre il saluto e poi le sue storie; il laboratorio le sue storie e poi la scheda fissa;
+ * Ricette, Di stagione e Da dove viene aprono i loro elenchi.
+ */
+function cerchiNegozio() {
+  const n = S.sezione?.negozio ?? S.negozio;
+  const v = voltoNegozio(n);
+  const titolare = storieValide("raffaele");
+  const lab = storieValide("laboratorio");
+  const cerchio = (testo, src, { vivo = false, logo = false, bianco = false } = {}, azione) =>
+    h(
+      "button",
+      { class: `cerchio-s${vivo ? " vivo" : ""}`, type: "button", onclick: azione, "aria-label": vivo ? `${testo}: storie di oggi` : testo },
+      h("span", { class: `anello${logo ? " logo" : ""}${bianco ? " bianco" : ""}`, "aria-hidden": "true" }, h("img", { src, alt: "", decoding: "async" })),
+      h("span", { class: "nome-c" }, testo),
+    );
+  const nomeTitolare = typeof n?.titolareNome === "string" && n.titolareNome ? n.titolareNome : "Il negozio";
+  return h(
+    "div",
+    { class: "cerchi" },
+    cerchio(nomeTitolare, v.src, { vivo: titolare.length > 0, logo: v.tipo === "logo" },
+      () => apriSaluto(titolare, nomeTitolare, v)),
+    cerchio("Laboratorio", lab[0]?.url ?? IMMAGINE_LAB, { vivo: lab.length > 0, bianco: lab.length === 0 },
+      () => (lab.length ? apriStorie(lab, "Laboratorio", { tipo: "foto", src: lab[0].url }, apriLaboratorio) : apriLaboratorio())),
+    cerchio("Ricette", IMMAGINE_RICETTE, { bianco: true }, () => apriRicette()),
+    cerchio("Di stagione", "img/zucca.webp", { bianco: true }, () => apriStagione()),
+    cerchio("Da dove viene", "img/melagrana.webp", { bianco: true }, () => apriProvenienza()),
+  );
+}
+
+/** Nell'app i collegamenti esterni passano da apriFuori; nel sito il telefono resta nella stessa scheda, il resto in una nuova. */
+function tastoFuori(url, testo, cls, svg) {
+  const esterno = /^https?:/i.test(url);
+  return h("a", {
+    class: `t-cont ${cls}`,
+    href: url,
+    target: esterno ? "_blank" : null,
+    rel: esterno ? "noopener noreferrer" : null,
+    onclick: apriNellApp(url),
+  }, icona(svg), testo);
+}
+
+function riquadroContatti() {
+  const n = S.sezione?.negozio ?? S.negozio;
+  if (!n) return null;
+  const a = S.sezione?.apertura;
+  const l = linkContatti(n);
+  const tasti = [
+    l.chiama ? tastoFuori(l.chiama, "Chiama", "chiama", SVG.telefono) : null,
+    l.whatsapp ? tastoFuori(l.whatsapp, "WhatsApp", "wa", SVG.chat) : null,
+    l.mappe ? tastoFuori(l.mappe, "Indicazioni", "mappe", SVG.mappa) : null,
+  ].filter(Boolean);
+  return h(
+    "div",
+    { class: "contatti vetro" },
+    h("h3", null, n.nome),
+    n.indirizzo ? h("p", { class: "indirizzo" }, n.indirizzo) : null,
+    a && typeof a.testo === "string" && a.testo
+      ? h("p", { class: `apertura${a.aperto ? " aperto" : ""}` }, h("i", { "aria-hidden": "true" }), a.testo)
+      : null,
+    tasti.length ? h("div", { class: "tasti-cont" }, tasti) : null,
+  );
+}
+
+function bancoInFoto(foto, indice, contatore) {
+  const scorri = h(
+    "div",
+    { class: "banco-scorri", tabindex: "0", "aria-label": "Il banco in foto: scorra di lato per le altre foto" },
+    foto.map((f, i) => {
+      const cartellini = cartelliniVisibili(f.cartellini, prodotti());
+      return h(
+        "div",
+        { class: "banco-foto", style: `aspect-ratio:${f.larghezza} / ${f.altezza}`, role: "group", "aria-label": `Banco ${i + 1} di ${foto.length}` },
+        h("img", { src: f.url, alt: "", width: f.larghezza, height: f.altezza, loading: i === 0 ? null : "lazy", decoding: "async" }),
+        cartellini.map((c) =>
+          h(
+            "button",
+            {
+              class: `cartellino${c.finito ? " finito" : ""}${bordiCartellino(c)}`,
+              type: "button",
+              style: `left:${c.x}%;top:${c.y}%`,
+              "data-id": c.prodottoId,
+              "aria-label": c.finito ? `${c.nome}: finito per oggi` : `${c.nome}, ${c.prezzoTesto} euro`,
+              onclick: (e) => {
+                const p = prodotto(c.prodottoId);
+                if (p) apriSchedaBanco(p, e.currentTarget);
+              },
+            },
+            h("b", null, c.finito ? "Finito" : c.prezzoTesto),
+            h("small", null, c.nome),
+          )
+        ),
+      );
+    }),
+  );
+  if (foto.length > 1) {
+    let attesa = 0;
+    scorri.addEventListener("scroll", () => {
+      cancelAnimationFrame(attesa);
+      attesa = requestAnimationFrame(() => {
+        const i = Math.min(foto.length - 1, Math.max(0, Math.round(scorri.scrollLeft / Math.max(1, scorri.clientWidth))));
+        if (i === S.bancoIndice) return;
+        S.bancoIndice = i;
+        if (contatore) contatore.textContent = `Banco ${i + 1} di ${foto.length}`;
+        punti.querySelectorAll("i").forEach((x, k) => x.classList.toggle("on", k === i));
+      });
+    }, { passive: true });
+    // dopo un ridisegno lo scorrimento torna alla foto che si stava guardando
+    if (indice > 0) requestAnimationFrame(() => { scorri.scrollLeft = indice * scorri.clientWidth; });
+  }
+  const punti = h("div", { class: "punti-banco", "aria-hidden": "true" }, foto.length > 1 ? foto.map((_, k) => h("i", { class: k === indice ? "on" : null })) : null);
+  return h("div", { class: "banco" }, scorri, punti);
+}
+
+/** Scheda in basso del prodotto toccato sul banco: stesse regole di Ordina per «Aggiungi», «Finito per oggi» e «Avvisami». */
+function apriSchedaBanco(p, cartellino) {
+  chiudiFoglio();
+  cartellino?.classList.add("scelto");
+  pulisciSovra = () => cartellino?.classList.remove("scelto");
+  const foglio = h("div", { class: "foglio scheda-banco", role: "dialog", "aria-modal": "true", "aria-labelledby": "titolo-banco" });
+  const velo = h("div", { class: "velo", onclick: (e) => e.target === velo && chiudiFoglio() }, foglio);
+  const disegnaScheda = (nota) => {
+    const attivo = document.activeElement;
+    const tornaA = attivo && foglio.contains(attivo) ? attivo.getAttribute("data-fuoco") : null;
+    foglio.replaceChildren(...contenutoSchedaBanco(p, nota, disegnaScheda));
+    (tornaA ? foglio.querySelector(`[data-fuoco="${tornaA}"]`) : null)?.focus({ preventScroll: true });
+  };
+  disegnaScheda(null);
+  sovra.replaceChildren(velo);
+  (foglio.querySelector("[data-fuoco]") ?? foglio.querySelector(".chiudi-sb"))?.focus({ preventScroll: true });
+}
+
+function contenutoSchedaBanco(p, nota, ridisegnaScheda) {
+  const voce = S.carrello[p.id];
+  const finito = eFinito(p);
+  const pieno = prezzoBarrato(p);
+  const et = etichettaScheda(p);
+  const tocca = (direzione) => {
+    S.carrello = cambia(S.carrello, p, direzione);
+    salvaCarrello();
+    aggiornaBarra();
+    ridisegnaScheda(null);
+  };
+  let comandi;
+  if (finito) {
+    const conAvvisami = mostraAvvisami(NATIVA, S.riconosciuta, p);
+    const attivo = conAvvisami && avvisoAttivo(S.io, p.id);
+    const testoNota = nota || (attivo ? notaPush(S.esitoPush, S.iscritto) : null);
+    comandi = [
+      h("p", { class: "finito-sb" }, "Finito per oggi"),
+      conAvvisami
+        ? h("button", {
+          class: `bott ${attivo ? "p" : "s"}`,
+          type: "button",
+          "data-fuoco": "avvisami",
+          "aria-pressed": attivo ? "true" : "false",
+          onclick: (e) => toccaAvvisami(p, e.currentTarget, ridisegnaScheda),
+        }, attivo ? "Avviso attivo" : "Avvisami")
+        : null,
+      testoNota ? h("small", { class: "avv-nota", role: "status" }, testoNota) : null,
+    ];
+  } else if (voce) {
+    comandi = [
+      h(
+        "div",
+        { class: "contatore grande" },
+        h("button", { "aria-label": `Tolga ${p.nome}`, "data-fuoco": "meno", onclick: () => tocca(-1) }, "−"),
+        h("span", { "aria-live": "polite" }, quantitaVoce(voce, p)),
+        h("button", { class: "p", "aria-label": `Aggiunga ${p.nome}`, "data-fuoco": "piu", onclick: () => tocca(1) }, "+"),
+      ),
+      h("a", { class: "bott c", href: "#carrello" }, "Vedi il carrello"),
+    ];
+  } else {
+    comandi = [h("button", { class: "bott s", type: "button", "data-fuoco": "piu", onclick: () => tocca(1) }, "Aggiungi")];
+  }
+  return [
+    h("div", { class: "maniglia" }),
+    h("button", { class: "chiudi-sb", type: "button", "aria-label": "Chiuda", onclick: () => chiudiFoglio() }, "×"),
+    h(
+      "div",
+      { class: `sb-su${finito ? " finito" : ""}` },
+      foto(p, "sb-foto"),
+      h(
+        "div",
+        { class: "sb-testo" },
+        et && et !== "Arrivato oggi" ? h("span", { class: `et-off ${ET_CLASSE[et]}` }, et) : null,
+        h("h3", { id: "titolo-banco" }, p.nome),
+        p.arrivatoOggi ? h("span", { class: "sb-riga" }, "Arrivato oggi") : null,
+        typeof p.provenienza === "string" && p.provenienza.trim() ? h("span", { class: "sb-riga" }, `Provenienza: ${p.provenienza.trim()}`) : null,
+      ),
+      h(
+        "div",
+        { class: "sb-prezzo" },
+        h("b", null, formatoPrezzo(p.prezzoCent)),
+        pieno !== null ? h("s", null, h("span", { class: "nascosto" }, "invece di "), formatoPrezzo(pieno)) : null,
+        h("small", null, aPezzi(p) ? `${UNITA_PREZZO[p.unita]} · circa ${kgCirca(p.pesoMedioG)} kg l'uno` : (UNITA_PREZZO[p.unita] ?? "")),
+      ),
+    ),
+    conservazioneDi(STAGIONI, p.id) ? h("p", { class: "sb-conserva" }, h("b", null, "Conservazione: "), conservazioneDi(STAGIONI, p.id)) : null,
+    h("div", { class: "sb-comandi" }, comandi),
+  ];
+}
+
+const DURATA_STORIA = 6000;
+/** Al massimo tanto si aspetta la foto di una storia prima di far partire il tempo. */
+const ATTESA_FOTO_STORIA = 8000;
+const ORA_ROMA = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit" });
+/** "oggi alle 09:30" o "ieri alle 18:00" (le storie durano 24 ore). */
+function quandoStoria(creata) {
+  const d = new Date(creata);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${dataRoma(d) === dataRoma(new Date()) ? "oggi" : "ieri"} alle ${ORA_ROMA.format(d)}`;
+}
+
+/**
+ * Storie a tutto schermo: tocco a destra avanti, a sinistra indietro, una storia ogni 6 secondi, barre in alto.
+ * La chiusura è sempre visibile; Esc (chiudiFoglio) la chiude e spegne il tempo. `allaFine` si apre solo quando le storie
+ * finiscono da sole (dopo l'ultima), mai chiudendole con × o Esc.
+ */
+function apriStorie(storie, titolo, volto, allaFine) {
+  chiudiFoglio();
+  if (storie.length === 0) return;
+  let i = 0;
+  let tempo = null;
+  const barre = h("div", { class: "barre-st", "aria-hidden": "true" }, storie.map(() => h("span", null, h("i"))));
+  const scena = h("div", { class: "scena-st" });
+  const quando = h("small", null);
+  const avanti = () => {
+    if (i < storie.length - 1) return mostra(i + 1);
+    chiudiFoglio();
+    allaFine?.();
+  };
+  const indietro = () => mostra(Math.max(0, i - 1));
+  const chiudi = h("button", { class: "chiudi-st", type: "button", "aria-label": "Chiuda le storie", onclick: () => chiudiFoglio() }, "×");
+  const vista = h(
+    "div",
+    { class: "storie", role: "dialog", "aria-modal": "true", "aria-label": `Storie: ${titolo}` },
+    h("div", { class: "quadro-st" }, scena,
+    h("button", { class: "zona-st sx", type: "button", "aria-label": "Storia precedente", onclick: indietro }),
+    h("button", { class: "zona-st dx", type: "button", "aria-label": "Storia successiva", onclick: avanti }),
+    h(
+      "div",
+      { class: "cima-st" },
+      barre,
+      h(
+        "div",
+        { class: "chi-st" },
+        h("span", { class: `faccia${volto?.tipo === "logo" ? " logo" : ""}`, "aria-hidden": "true" }, h("img", { src: volto?.src ?? "img/logo.png", alt: "" })),
+        h("div", null, h("b", null, titolo), quando),
+        chiudi,
+      ),
+    )),
+  );
+  function mostra(k) {
+    i = k;
+    clearTimeout(tempo);
+    const s = storie[i];
+    barre.querySelectorAll("span").forEach((b, j) => {
+      b.className = j < i ? "vista" : j === i ? "ora" : "";
+    });
+    // l'animazione della barra riparte anche tornando alla stessa storia
+    const ora = barre.children[i]?.firstElementChild;
+    if (ora instanceof HTMLElement) {
+      ora.style.animation = "none";
+      void ora.offsetWidth;
+      ora.style.animation = "";
+    }
+    quando.textContent = quandoStoria(s.creata);
+    const testo = typeof s.testo === "string" ? s.testo.trim() : "";
+    // il testo si legge già nel paragrafo sotto: l'alt dice solo che è la foto della storia
+    const foto = h("img", { class: "foto-st", src: s.url, alt: `Foto della storia: ${titolo}` });
+    scena.replaceChildren(h("img", { class: "sfondo-st", src: s.url, alt: "" }), foto);
+    if (testo) scena.append(h("p", { class: "testo-st" }, testo));
+    // il tempo (e la barra) partono quando la foto è arrivata, o dopo ATTESA_FOTO_STORIA su una rete lenta; una foto
+    // arrivata tardi di una storia già lasciata non fa partire nulla
+    if (ora instanceof HTMLElement) ora.style.animationPlayState = "paused";
+    let partita = false;
+    const parti = () => {
+      if (partita || i !== k || !foto.isConnected) return;
+      partita = true;
+      clearTimeout(tempo);
+      if (ora instanceof HTMLElement) ora.style.animationPlayState = "running";
+      tempo = setTimeout(avanti, DURATA_STORIA);
+    };
+    foto.addEventListener("load", parti);
+    foto.addEventListener("error", parti);
+    tempo = setTimeout(parti, ATTESA_FOTO_STORIA);
+    if (foto.complete && foto.naturalWidth > 0) parti();
+  }
+  const tasti = (e) => {
+    if (e.key === "ArrowRight") avanti();
+    else if (e.key === "ArrowLeft") indietro();
+  };
+  document.addEventListener("keydown", tasti);
+  pulisciSovra = () => {
+    clearTimeout(tempo);
+    document.removeEventListener("keydown", tasti);
+  };
+  sovra.replaceChildren(vista);
+  mostra(0);
+  chiudi.focus({ preventScroll: true });
+}
+
+// ------------------------------------------------------------------ contenuti: saluto, laboratorio, ricette, stagione, provenienza
+// I testi vengono da contenuti.js; i prodotti dal catalogo del negozio (prodotti()), mai prezzi nei testi.
+
+/**
+ * Foglio in basso dei contenuti: titolo, × sempre visibile, corpo che scorre (anche Esc e il tocco sul velo lo chiudono).
+ * Restituisce il foglio, così l'elenco delle ricette può mostrarvi la scheda di una ricetta e tornare indietro.
+ */
+function apriFoglioContenuti(titolo, corpo) {
+  chiudiFoglio();
+  const foglio = h("div", { class: "foglio contenuti", role: "dialog", "aria-modal": "true", "aria-labelledby": "titolo-cont" });
+  const velo = h("div", { class: "velo", onclick: (e) => e.target === velo && chiudiFoglio() }, foglio);
+  riempiFoglio(foglio, titolo, corpo, null);
+  sovra.replaceChildren(velo);
+  foglio.querySelector(".chiudi-sb")?.focus({ preventScroll: true });
+  return foglio;
+}
+/** Contenuto del foglio, dall'inizio; `indietro` mette la freccia per tornare all'elenco. */
+function riempiFoglio(foglio, titolo, corpo, indietro) {
+  foglio.replaceChildren(
+    h("div", { class: "maniglia" }),
+    h(
+      "div",
+      { class: "cont-testa" },
+      indietro ? h("button", { class: "indietro-c", type: "button", "aria-label": "Torni all'elenco", onclick: indietro }, "‹") : null,
+      h("h3", { id: "titolo-cont" }, titolo),
+      // la testa resta ferma in cima mentre il corpo scorre: × sempre a portata
+      h("button", { class: "chiudi-sb", type: "button", "aria-label": "Chiuda", onclick: () => chiudiFoglio() }, "×"),
+    ),
+    h("div", { class: "cont-corpo" }, corpo),
+  );
+  foglio.scrollTop = 0;
+}
+
+/** Riga di un elenco dei contenuti: immagine, titolo, riga sotto e freccia; il tocco apre il dettaglio. */
+function rigaContenuto(immagine, titolo, sotto, azione) {
+  return h(
+    "li",
+    null,
+    h("button", { class: "riga-cont", type: "button", onclick: azione }, immagine, h("span", { class: "rc-testo" }, h("b", null, titolo), sotto ? h("small", null, sotto) : null), h("span", { class: "freccia", "aria-hidden": "true" }, "›")),
+  );
+}
+
+/** Cerchio del titolare: prima il saluto del negozio (per fascia oraria di Roma, col nome se c'è), poi le storie di oggi. */
+function apriSaluto(storie, nomeTitolare, v) {
+  const n = S.sezione?.negozio ?? S.negozio;
+  const testo = saluto(SALUTI, new Date(), nomeCliente(), Math.random);
+  apriFoglioContenuti(nomeTitolare, [
+    h(
+      "div",
+      { class: "saluto-neg" },
+      h("span", { class: `faccia${v.tipo === "logo" ? " logo" : ""}`, "aria-hidden": "true" }, h("img", { src: v.src, alt: "" })),
+      h("div", { class: "fumetto-neg" }, h("p", null, testo), h("small", null, n?.titolareNome && n?.paese ? firmaSaluto(n) : "La Baronessa")),
+    ),
+    storie.length
+      ? h("button", { class: "bott p", type: "button", onclick: () => apriStorie(storie, nomeTitolare, v) }, "Guardi le storie di oggi")
+      : h("button", { class: "bott c", type: "button", onclick: () => chiudiFoglio() }, "Chiudi"),
+  ]);
+}
+
+/** Scheda fissa del laboratorio: solo i fatti decisi dal negozio. */
+function apriLaboratorio() {
+  apriFoglioContenuti("Laboratorio", [
+    h("ul", { class: "fatti-lab" }, LABORATORIO.map((f) => h("li", null, f))),
+    h("button", { class: "bott c", type: "button", onclick: () => chiudiFoglio() }, "Chiudi"),
+  ]);
+}
+
+function apriRicette() {
+  mostraElencoRicette(apriFoglioContenuti("Ricette di stagione", null));
+}
+function mostraElencoRicette(foglio) {
+  const elenco = ricetteDelMese(RICETTE, meseRoma(new Date()));
+  riempiFoglio(
+    foglio,
+    "Ricette di stagione",
+    elenco.length
+      ? h("ul", { class: "lista-c" }, elenco.map((r) =>
+        rigaContenuto(h("img", { class: "mini-r", src: r.foto, alt: "", loading: "lazy", decoding: "async" }), r.titolo, `Per ${r.porzioni} persone`, () => mostraRicetta(foglio, r, null))
+      ))
+      : h("p", null, "In questo mese non abbiamo ancora ricette da proporle."),
+    null,
+  );
+}
+/** Scheda della ricetta: foto, ingredienti («oggi non c'è» per quelli del catalogo che mancano), «Aggiungi gli ingredienti», passi. */
+function mostraRicetta(foglio, r, esito) {
+  const { daAggiungere } = ingredientiDaAggiungere(r, prodotti());
+  const ci = new Set(daAggiungere.map((x) => x.prodotto.id));
+  const manca = (i) => i.prodottoId !== null && !ci.has(i.prodottoId);
+  riempiFoglio(
+    foglio,
+    r.titolo,
+    [
+      h("img", { class: "foto-r", src: r.foto, alt: `Il piatto pronto: ${r.titolo}`, width: 768, height: 960, decoding: "async" }),
+      h("p", { class: "porzioni-r" }, `Per ${r.porzioni} persone`),
+      h("h4", null, "Ingredienti"),
+      h("ul", { class: "ingr-r" }, r.ingredienti.map((i) =>
+        h("li", { class: manca(i) ? "manca" : null }, h("span", null, i.testo, manca(i) ? h("small", null, "oggi non c'è") : null), h("span", { class: "dose" }, i.dose))
+      )),
+      esito
+        ? [h("p", { class: "ok-msg", role: "status" }, esito), h("a", { class: "bott c", href: "#carrello", "data-fuoco": "carrello" }, "Vedi il carrello")]
+        : daAggiungere.length
+        ? h("button", { class: "bott p", type: "button", onclick: () => aggiungiIngredienti(foglio, r) }, "Aggiungi gli ingredienti")
+        : h("p", { class: "fila-vuota" }, "Oggi gli ingredienti di questa ricetta non ci sono al banco."),
+      h("h4", null, "Preparazione"),
+      h("ol", { class: "passi-r" }, r.passi.map((p) => h("li", null, p))),
+    ],
+    () => mostraElencoRicette(foglio),
+  );
+}
+/** Mette nel carrello, coi tocchi di Ordina (cambia), gli ingredienti in vendita oggi; conta quelli entrati davvero. */
+function aggiungiIngredienti(foglio, r) {
+  const { daAggiungere, mancano } = ingredientiDaAggiungere(r, prodotti());
+  let aggiunti = 0;
+  for (const { prodotto: p, quantitaMilli } of daAggiungere) {
+    const prima = JSON.stringify(S.carrello[p.id] ?? null);
+    for (let k = passiIngrediente(p, quantitaMilli); k > 0; k--) S.carrello = cambia(S.carrello, p, 1);
+    if (JSON.stringify(S.carrello[p.id] ?? null) !== prima) aggiunti++;
+  }
+  salvaCarrello();
+  aggiornaBarra();
+  mostraRicetta(foglio, r, testoAggiunti(aggiunti, mancano));
+  // il messaggio resta sotto gli occhi, dove c'era il tasto
+  foglio.querySelector(".cont-corpo .ok-msg")?.scrollIntoView({ block: "center" });
+  foglio.querySelector('[data-fuoco="carrello"]')?.focus({ preventScroll: true });
+}
+
+/** Prodotti di stagione oggi al banco, ognuno col consiglio di conservazione; il tocco apre la scheda del prodotto. */
+function apriStagione() {
+  const lista = diStagione(STAGIONI, prodotti(), meseRoma(new Date()));
+  apriFoglioContenuti("Di stagione", lista.length
+    ? [
+      h("p", null, "I prodotti di stagione che trova oggi al banco, con un consiglio per conservarli."),
+      h("ul", { class: "lista-c" }, lista.map(({ prodotto: p, conservazione }) => rigaContenuto(foto(p, "mini-p"), p.nome, conservazione, () => apriSchedaBanco(p, null)))),
+    ]
+    : h("p", null, "Oggi non ci sono prodotti di stagione da mostrarle."));
+}
+
+/** Prodotti in vendita con la provenienza scritta dal titolare. */
+function apriProvenienza() {
+  const lista = conProvenienza(prodotti());
+  apriFoglioContenuti("Da dove viene", lista.length
+    ? h("ul", { class: "lista-c" }, lista.map((p) => rigaContenuto(foto(p, "mini-p"), p.nome, p.provenienza.trim(), () => apriSchedaBanco(p, null))))
+    : h("p", null, "Il negozio non ha ancora indicato da dove vengono i prodotti di oggi."));
+}
+
+/** «Cosa vorrebbe trovare?»: una riga al giorno, solo con un profilo sul telefono (anche provvisorio). */
+function riquadroRichiesta() {
+  const box = h("div", { class: "chiedi" }, h("h3", null, "Cosa vorrebbe trovare?"));
+  if (chiediDati()) {
+    box.append(
+      h("p", null, "Con il primo ordine il suo profilo resta su questo telefono e potrà chiederci i prodotti che non trova."),
+      h("a", { class: "bott c", href: "#ordina" }, "Faccia il primo ordine"),
+    );
+    return box;
+  }
+  const esito = h("p", { class: "esito-ch", role: "status" });
+  const conta = h("small", null, "0/200");
+  const campo = h("textarea", {
+    rows: 2,
+    maxLength: 200,
+    placeholder: "Per esempio: fichi d'India, cime di rapa",
+    "aria-label": "Cosa vorrebbe trovare?",
+    oninput: () => {
+      conta.textContent = `${campo.value.length}/200`;
+      invia.disabled = campo.value.trim() === "";
+    },
+  });
+  const invia = h("button", { class: "bott s", type: "submit", disabled: true }, "Invia");
+  const modulo = h(
+    "form",
+    {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const testo = campo.value.trim().slice(0, 200);
+        if (!testo) return;
+        invia.disabled = true;
+        const r = await api.richiesta(testo);
+        esito.textContent = testoRichiesta(r);
+        esito.className = `esito-ch ${r.ok || r.stato === 409 ? "ok-msg" : "errore"}`;
+        if (r.ok || r.stato === 409) modulo.replaceWith(esito);
+        else invia.disabled = false;
+      },
+    },
+    h("p", null, "Un prodotto che non trova al banco? Ce lo scriva: lo leggiamo in negozio."),
+    h("label", { class: "campo" }, campo, conta),
+    invia,
+  );
+  box.append(modulo, esito);
+  return box;
+}
+
 // ------------------------------------------------------------------ avvio
-const SCHERMI = { inizio, ordina, offerte, carrello, consegna, conferma, ordine, profilo };
+const SCHERMI = { inizio, ordina, offerte, carrello, consegna, conferma, ordine, profilo, negozio: schermoNegozio };
 
 /** Solo in locale con ?demo=1: cliente di prova del server finto, un ordine e un carrello pieno. */
 async function preparaDemo() {
@@ -1857,11 +2482,23 @@ async function avvia() {
   await Promise.all([caricaIo(), caricaCatalogo()]);
   if (DEMO) await seminaDemo();
   ridisegna();
+  // aperta direttamente su #negozio: la prima lettura è partita prima della chiave (o della scelta del negozio)
+  // (se quella prima lettura è ancora in corso, si aspetta che finisca e si rilegge)
+  if (schermoCorrente() === "negozio") (sezioneInCorso ?? Promise.resolve()).then(() => caricaSezione());
   // consenso rimasto da salvare (rete giù all'ultimo sì): si riprova a ogni apertura, senza chiedere il permesso
   riprovaConsensoSalvato();
   if (schermoCorrente() === "ordine") timer ??= setInterval(aggiornaOrdine, 30000);
 }
 avvia();
+
+// ritorno in primo piano (anche dell'app iOS, che resta aperta in sottofondo per giorni): catalogo e sezione si rileggono
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  // non su consegna e profilo: il ridisegno cancellerebbe ciò che la cliente sta scrivendo
+  const ora = schermoCorrente();
+  if (ora !== "consegna" && ora !== "profilo") rileggiCatalogo();
+  if (schermoCorrente() === "negozio") caricaSezione();
+});
 
 // il service worker non serve in locale con ?api= (la cache confonderebbe le prove)
 if ("serviceWorker" in navigator && deveRegistrareSw(globalThis, location, qs)) {

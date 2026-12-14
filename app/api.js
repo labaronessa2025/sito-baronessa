@@ -134,6 +134,10 @@ export function crea({ base, memoria, fetch, copia }) {
     // con una chiave riconosciuta il negozio è quello della chiave: il parametro si manda solo senza chiave (o con
     // una chiave rifiutata) e con un negozio scelto
     catalogo: () => chiama("GET", (!chiave || rifiutata) && negozio ? `/catalogo?negozio=${encodeURIComponent(negozio)}` : "/catalogo"),
+    // sezione Negozio (contatti, apertura, banco in foto, storie): stesse regole del catalogo per il negozio
+    negozio: () => chiama("GET", (!chiave || rifiutata) && negozio ? `/negozio?negozio=${encodeURIComponent(negozio)}` : "/negozio"),
+    /** «Cosa vorresti trovare?»: una al giorno, serve la chiave (anche di un profilo provvisorio). @param {string} testo */
+    richiesta: (testo) => chiama("POST", "/richiesta", { testo }),
     // provvisorio: true = «ordino lo stesso» senza codice; il campo si manda solo allora (senza, il server risponde come sempre)
     /** @param {string} nome @param {string} telefono @param {string | null} [n] @param {boolean} [provvisorio] */
     registra: async (nome, telefono, n, provvisorio = false) =>
