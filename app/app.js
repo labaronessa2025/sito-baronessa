@@ -26,8 +26,8 @@ import {
 } from "./offerte.js";
 import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
 import {
-  bordiCartellino, cartelliniVisibili, conProvenienza, conservazioneDi, diStagione, esitoRilettura, finito as eFinito, ingredientiDaAggiungere, linkContatti, meseRoma, passiIngrediente, ricetteDelMese,
-  saluto, storieDi, testoAggiunti, testoRichiesta,
+  cartelliniVisibili, conProvenienza, conservazioneDi, diStagione, esitoRilettura, finito as eFinito, ingredientiDaAggiungere, linkContatti, meseRoma, passiIngrediente, ricetteDelMese,
+  posaFumetto, saluto, storieDi, testoAggiunti, testoRichiesta, vistaIniziale, zoomVerso,
 } from "./negozio.js";
 import { LABORATORIO, RICETTE, SALUTI, STAGIONI } from "./contenuti.js";
 
@@ -164,6 +164,7 @@ function icona(svg) {
   return s;
 }
 const SVG = {
+  lente: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M11 8v6M8 11h6"/></svg>',
   persona: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
   cerca: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   spunta: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#10300f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -1987,37 +1988,100 @@ function riquadroContatti() {
   );
 }
 
+/** Testo del fumetto e del pallino: prezzo con l'unità, o «Finito» se il prodotto è finito per oggi. */
+function contenutoFumetto(c) {
+  const u = UNITA_PREZZO[prodotto(c.prodottoId)?.unita] ?? "";
+  return [
+    h("span", { class: "fum-testo" },
+      c.finito ? h("b", { class: "fum-finito" }, "Finito per oggi") : h("b", null, `${c.prezzoTesto} €`, u ? h("small", null, ` ${u}`) : null),
+      h("span", { class: "fum-nome" }, c.nome)),
+    c.finito ? null : h("i", { class: "fum-piu", "aria-hidden": "true" }, "+"),
+  ];
+}
+
+/**
+ * Fumetto sopra (o sotto, vicino al bordo alto) il punto (cx, cy) di `dentro`, largo `W`; toccandolo si apre la scheda.
+ * Resta dentro i bordi e la freccia resta sul pallino (posaFumetto).
+ */
+function mostraFumetto(dentro, c, cx, cy, W, pallino) {
+  const f = h("button", {
+    class: `fumetto${cy < 110 ? " sotto" : ""}${c.finito ? " finito" : ""}`,
+    type: "button",
+    style: `left:${cx}px;top:${cy}px`,
+    "aria-label": c.finito ? `${c.nome}: finito per oggi. Apri la scheda` : `${c.nome}, ${c.prezzoTesto} euro. Apri la scheda`,
+    onclick: (e) => {
+      e.stopPropagation();
+      const p = prodotto(c.prodottoId);
+      if (p) apriSchedaBanco(p, pallino);
+    },
+  }, contenutoFumetto(c));
+  f.addEventListener("pointerdown", (e) => e.stopPropagation());
+  dentro.append(f);
+  const pos = posaFumetto(cx, f.offsetWidth, W);
+  f.style.setProperty("--sposta", `${pos.sposta}px`);
+  f.style.setProperty("--freccia", `${pos.freccia}px`);
+  return f;
+}
+
+function pallinoDi(c, i, scegli) {
+  return h("button", {
+    class: `pallino${c.finito ? " finito" : ""}`,
+    type: "button",
+    style: `left:${c.x}%;top:${c.y}%;animation-delay:${(0.1 + i * 0.05).toFixed(2)}s`,
+    "data-id": c.prodottoId,
+    "aria-label": c.finito ? `${c.nome}: finito per oggi` : `${c.nome}, ${c.prezzoTesto} euro`,
+    onclick: (e) => { e.stopPropagation(); scegli(); },
+  }, h("i"));
+}
+
 function bancoInFoto(foto, indice, contatore) {
+  // per ogni foto: i cartellini visibili, l'elemento della foto e il fumetto aperto
+  const viste = foto.map((f) => ({ f, cart: cartelliniVisibili(f.cartellini, prodotti()), el: null, aperto: -1, fumetto: null }));
+  const striscia = h("div", { class: "striscia-banco", role: "list", "aria-label": "Prodotti in questa foto" });
+  const scegli = (v, k) => {
+    v.fumetto?.remove();
+    v.fumetto = null;
+    v.aperto = k;
+    v.el.classList.toggle("aperta", k >= 0);
+    v.el.querySelectorAll(".pallino").forEach((b, j) => b.classList.toggle("scelto", j === k));
+    striscia.querySelectorAll("button").forEach((b, j) => b.classList.toggle("scelto", j === k));
+    if (k < 0) return;
+    const c = v.cart[k];
+    const W = v.el.clientWidth, H = v.el.clientHeight;
+    v.fumetto = mostraFumetto(v.el, c, (W * c.x) / 100, (H * c.y) / 100, W, v.el.querySelectorAll(".pallino")[k]);
+    striscia.children[k]?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  };
+  const disegnaStriscia = (v) => {
+    striscia.replaceChildren(...v.cart.map((c, k) =>
+      h("button", { class: `chip-banco${c.finito ? " finito" : ""}`, type: "button", role: "listitem", onclick: () => scegli(v, v.aperto === k ? -1 : k) },
+        c.nome, h("b", null, c.finito ? "finito" : c.prezzoTesto))
+    ));
+  };
   const scorri = h(
     "div",
     { class: "banco-scorri", tabindex: "0", "aria-label": "Il banco in foto: scorra di lato per le altre foto" },
-    foto.map((f, i) => {
-      const cartellini = cartelliniVisibili(f.cartellini, prodotti());
-      return h(
+    viste.map((v, i) => {
+      v.el = h(
         "div",
-        { class: "banco-foto", style: `aspect-ratio:${f.larghezza} / ${f.altezza}`, role: "group", "aria-label": `Banco ${i + 1} di ${foto.length}` },
-        h("img", { src: f.url, alt: "", width: f.larghezza, height: f.altezza, loading: i === 0 ? null : "lazy", decoding: "async" }),
-        cartellini.map((c) =>
-          h(
-            "button",
-            {
-              class: `cartellino${c.finito ? " finito" : ""}${bordiCartellino(c)}`,
-              type: "button",
-              style: `left:${c.x}%;top:${c.y}%`,
-              "data-id": c.prodottoId,
-              "aria-label": c.finito ? `${c.nome}: finito per oggi` : `${c.nome}, ${c.prezzoTesto} euro`,
-              onclick: (e) => {
-                const p = prodotto(c.prodottoId);
-                if (p) apriSchedaBanco(p, e.currentTarget);
-              },
-            },
-            h("b", null, c.finito ? "Finito" : c.prezzoTesto),
-            h("small", null, c.nome),
-          )
-        ),
+        {
+          class: "banco-foto",
+          style: `aspect-ratio:${v.f.larghezza} / ${v.f.altezza}`,
+          role: "group",
+          "aria-label": `Banco ${i + 1} di ${foto.length}: tocchi la foto per vederla grande`,
+          onclick: (e) => {
+            if (v.aperto >= 0) return scegli(v, -1);
+            const r = v.el.getBoundingClientRect();
+            apriBancoGrande(v.f, v.cart, (e.clientX - r.left) / Math.max(1, r.width));
+          },
+        },
+        h("img", { src: v.f.url, alt: "", width: v.f.larghezza, height: v.f.altezza, loading: i === 0 ? null : "lazy", decoding: "async" }),
+        h("span", { class: "lente-banco", "aria-hidden": "true" }, icona(SVG.lente), "Ingrandisci"),
+        v.cart.map((c, k) => pallinoDi(c, k, () => scegli(v, v.aperto === k ? -1 : k))),
       );
+      return v.el;
     }),
   );
+  disegnaStriscia(viste[indice] ?? viste[0]);
   if (foto.length > 1) {
     let attesa = 0;
     scorri.addEventListener("scroll", () => {
@@ -2025,16 +2089,136 @@ function bancoInFoto(foto, indice, contatore) {
       attesa = requestAnimationFrame(() => {
         const i = Math.min(foto.length - 1, Math.max(0, Math.round(scorri.scrollLeft / Math.max(1, scorri.clientWidth))));
         if (i === S.bancoIndice) return;
+        viste.forEach((v) => v.aperto >= 0 && scegli(v, -1));
         S.bancoIndice = i;
         if (contatore) contatore.textContent = `Banco ${i + 1} di ${foto.length}`;
         punti.querySelectorAll("i").forEach((x, k) => x.classList.toggle("on", k === i));
+        disegnaStriscia(viste[i]);
       });
     }, { passive: true });
     // dopo un ridisegno lo scorrimento torna alla foto che si stava guardando
     if (indice > 0) requestAnimationFrame(() => { scorri.scrollLeft = indice * scorri.clientWidth; });
   }
   const punti = h("div", { class: "punti-banco", "aria-hidden": "true" }, foto.length > 1 ? foto.map((_, k) => h("i", { class: k === indice ? "on" : null })) : null);
-  return h("div", { class: "banco" }, scorri, punti);
+  return h("div", { class: "banco" }, scorri, punti, striscia);
+}
+
+/**
+ * Foto del banco a tutto schermo, già ingrandita a riempire l'altezza e centrata dove si è toccato. Un dito sposta, due
+ * dita ingrandiscono (fino a 5), il doppio tocco ingrandisce lì o torna indietro. I pallini e il fumetto restano della
+ * stessa misura: più si ingrandisce, più si separano. Si chiude con la X o con Esc; la scheda del prodotto si apre sopra.
+ */
+function apriBancoGrande(f, cart, px) {
+  document.querySelector(".banco-grande")?.remove();
+  const W0 = () => window.innerWidth, H0 = () => window.innerHeight;
+  let { base, z } = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, px);
+  let aperto = -1, fumetto = null;
+  const tela = h("div", { class: "tela-banco" }, h("img", { src: f.url, alt: "", decoding: "async", draggable: "false" }));
+  const aiuto = h("div", { class: "aiuto-banco" }, cart.length ? "Scorra di lato · tocchi un pallino" : "Scorra di lato · due dita per ingrandire");
+  const vista = h("div", { class: "banco-grande", role: "dialog", "aria-modal": "true", "aria-label": "Il banco a tutto schermo" },
+    tela,
+    h("button", { class: "chiudi-grande", type: "button", "aria-label": "Chiudi", onclick: () => chiudi() }, "×"),
+    aiuto);
+  const pallini = cart.map((c, k) => pallinoDi(c, k, () => scegli(aperto === k ? -1 : k)));
+  pallini.forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
+  tela.append(...pallini);
+  const posaFumettoGrande = () => {
+    fumetto?.remove();
+    fumetto = null;
+    if (aperto < 0) return;
+    const c = cart[aperto];
+    fumetto = mostraFumetto(vista, c, z.x + (base.w * z.k * c.x) / 100, z.y + (base.h * z.k * c.y) / 100, W0(), pallini[aperto]);
+  };
+  const scegli = (k) => {
+    aperto = k;
+    vista.classList.toggle("aperta", k >= 0);
+    pallini.forEach((b, j) => b.classList.toggle("scelto", j === k));
+    posaFumettoGrande();
+  };
+  let attesaFumetto = 0;
+  const applica = (anim) => {
+    tela.style.width = `${base.w}px`;
+    tela.style.height = `${base.h}px`;
+    tela.style.transition = anim ? "transform .3s cubic-bezier(.2,.8,.2,1)" : "none";
+    tela.style.transform = `translate(${z.x}px,${z.y}px) scale(${z.k})`;
+    tela.style.setProperty("--k", (1 / z.k).toFixed(4));
+    if (fumetto) {
+      clearTimeout(attesaFumetto);
+      attesaFumetto = setTimeout(posaFumettoGrande, anim ? 300 : 0);
+    }
+  };
+  const dita = new Map();
+  let prima = null, mosso = false, ultimoTocco = 0;
+  const stato = () => {
+    const v = [...dita.values()];
+    if (!v.length) return null;
+    return {
+      n: v.length,
+      cx: v.reduce((s, p) => s + p.x, 0) / v.length,
+      cy: v.reduce((s, p) => s + p.y, 0) / v.length,
+      d: v.length > 1 ? Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y) : 0,
+    };
+  };
+  vista.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".chiudi-grande")) return;
+    vista.setPointerCapture(e.pointerId);
+    dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    mosso = false;
+    prima = stato();
+  });
+  vista.addEventListener("pointermove", (e) => {
+    if (!dita.has(e.pointerId)) return;
+    dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const s = stato();
+    if (!prima || !s || s.n !== prima.n) { prima = s; return; }
+    if (Math.hypot(s.cx - prima.cx, s.cy - prima.cy) > 4 || Math.abs(s.d - prima.d) > 4) mosso = true;
+    const spostata = { k: z.k, x: z.x + s.cx - prima.cx, y: z.y + s.cy - prima.cy };
+    z = zoomVerso(spostata, s.n === 2 && prima.d > 0 ? z.k * (s.d / prima.d) : z.k, s.cx, s.cy, base, W0(), H0());
+    applica(false);
+    prima = s;
+  });
+  const fine = (e) => {
+    if (!dita.has(e.pointerId)) return;
+    dita.delete(e.pointerId);
+    prima = stato();
+    if (dita.size || mosso) return;
+    if (aperto >= 0) return scegli(-1); // tocco fuori: si chiude il fumetto
+    const ora = Date.now();
+    if (ora - ultimoTocco < 320) { // doppio tocco
+      const k0 = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, 0.5).z.k;
+      z = zoomVerso(z, z.k > k0 * 1.2 ? k0 : z.k * 2.2, e.clientX, e.clientY, base, W0(), H0());
+      applica(true);
+      ultimoTocco = 0;
+    } else ultimoTocco = ora;
+  };
+  vista.addEventListener("pointerup", fine);
+  vista.addEventListener("pointercancel", fine);
+  vista.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    z = zoomVerso(z, z.k * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX, e.clientY, base, W0(), H0());
+    applica(false);
+  }, { passive: false });
+  const ridimensiona = () => {
+    ({ base, z } = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, 0.5));
+    applica(false);
+  };
+  const tastiGrande = (e) => {
+    if (e.key === "Escape" && !sovra.childElementCount) chiudi();
+  };
+  const chiudi = () => {
+    clearTimeout(attesaFumetto);
+    window.removeEventListener("resize", ridimensiona);
+    document.removeEventListener("keydown", tastiGrande, true);
+    vista.remove();
+  };
+  // la vista si muove solo con le dita: se il browser la scorre (fuoco su un pallino fuori schermo), torna a zero
+  vista.addEventListener("scroll", () => { vista.scrollTop = 0; vista.scrollLeft = 0; });
+  window.addEventListener("resize", ridimensiona);
+  document.addEventListener("keydown", tastiGrande, true); // prima di chiudiFoglio: Esc chiude la scheda, non anche la vista
+  document.body.append(vista);
+  applica(false);
+  setTimeout(() => aiuto.classList.add("via"), 3200);
+  vista.querySelector(".chiudi-grande").focus({ preventScroll: true });
 }
 
 /** Scheda in basso del prodotto toccato sul banco: stesse regole di Ordina per «Aggiungi», «Finito per oggi» e «Avvisami». */

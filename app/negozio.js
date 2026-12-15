@@ -276,3 +276,58 @@ export function saluto(saluti, adesso, nome, casuale) {
   const senza = frase.replace(/\s*,\s*\{nome\}/g, "").replace(/\{nome\}[,\s]*/g, "").trim();
   return senza.charAt(0).toUpperCase() + senza.slice(1);
 }
+
+// ------------------------------------------------------------------ pallini del banco (15/12/2026)
+// Sulla foto ogni prodotto è un pallino piccolo; toccandolo compare un fumetto con prezzo e nome. Toccando la foto si apre
+// a tutto schermo, già ingrandita, e si sposta e ingrandisce con le dita: pallini e fumetto restano della stessa misura.
+
+/** Margine minimo del fumetto dai bordi, in pixel. */
+const MARGINE_FUMETTO = 8;
+/** Ingrandimento massimo a tutto schermo. */
+export const ZOOM_MAX = 5;
+
+/**
+ * Dove sta il fumetto largo `larghezza` sopra un pallino in `cx` di un contenitore largo `W`: centrato, ma mai oltre 8
+ * pixel dai bordi. `sposta` va aggiunto al centro (translateX), `freccia` è la distanza della freccia dal bordo sinistro.
+ * @param {number} cx @param {number} larghezza @param {number} W
+ * @returns {{ sposta: number; freccia: number }}
+ */
+export function posaFumetto(cx, larghezza, W) {
+  const sx = Math.max(MARGINE_FUMETTO, Math.min(cx - larghezza / 2, W - larghezza - MARGINE_FUMETTO));
+  return { sposta: sx - cx, freccia: cx - sx };
+}
+
+/**
+ * Tiene la foto ingrandita dentro lo schermo: se è più piccola dello schermo sta al centro, altrimenti nessun bordo nero.
+ * @param {{ k: number; x: number; y: number }} z @param {{ w: number; h: number }} base @param {number} W @param {number} H
+ */
+function limitaVista(z, base, W, H) {
+  const w = base.w * z.k, h = base.h * z.k;
+  return {
+    k: z.k,
+    x: w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, z.x)),
+    y: h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, z.y)),
+  };
+}
+
+/**
+ * Vista di partenza a tutto schermo: la foto (larghezza/altezza = `rapporto`) entra intera nello schermo W×H (`base`),
+ * poi si ingrandisce fino a riempire l'altezza (al massimo 5) e si centra sul punto toccato `px` (0..1 della larghezza).
+ * @param {number} W @param {number} H @param {number} rapporto @param {number} px
+ */
+export function vistaIniziale(W, H, rapporto, px) {
+  let w = W, h = W / rapporto;
+  if (h > H) { h = H; w = H * rapporto; }
+  const k = Math.min(ZOOM_MAX, Math.max(1, H / h));
+  return { base: { w, h }, z: limitaVista({ k, x: W / 2 - px * w * k, y: (H - h * k) / 2 }, { w, h }, W, H) };
+}
+
+/**
+ * Ingrandimento `k` (limitato a 1..5) attorno al punto (cx, cy) dello schermo: quel punto resta sotto le dita.
+ * @param {{ k: number; x: number; y: number }} z @param {number} k @param {number} cx @param {number} cy
+ * @param {{ w: number; h: number }} base @param {number} W @param {number} H
+ */
+export function zoomVerso(z, k, cx, cy, base, W, H) {
+  const n = Math.min(ZOOM_MAX, Math.max(1, k));
+  return limitaVista({ k: n, x: cx - (cx - z.x) * (n / z.k), y: cy - (cy - z.y) * (n / z.k) }, base, W, H);
+}
