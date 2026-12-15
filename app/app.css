@@ -485,3 +485,12 @@ body.semplice .apertura.aperto i,body.semplice .pallino,body.semplice .pallino:b
   .anello,.t-cont,.pallino i,.punti-banco i{transition:none}
   .pallino,.pallino:before,.fumetto{animation:none}
 }
+/* ante del banco a tutto schermo (15/12/2026): una striscia di pannelli, si scorre fra le ante */
+.striscia-ante{position:absolute;inset:0;display:flex;will-change:transform}
+.anta-grande{position:relative;flex:0 0 100vw;height:100%;overflow:hidden}
+.banco-foto.con-ante{cursor:zoom-in}
+.numero-anta{position:absolute;z-index:5;top:calc(var(--alto) + 18px);left:16px;font:800 14px Figtree;color:#fff;padding:8px 13px;border-radius:99px;background:#08200fcc;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.punti-ante{position:absolute;z-index:5;left:0;right:0;bottom:calc(var(--basso) + 64px);display:flex;justify-content:center;gap:6px;pointer-events:none}
+.punti-ante i{width:7px;height:7px;border-radius:9px;background:#ffffff66;transition:width .25s,background .25s}
+.punti-ante i.on{width:20px;background:var(--lime2);box-shadow:0 0 10px var(--lime2)}
+@media (prefers-reduced-motion:reduce){.striscia-ante,.punti-ante i{transition:none!important}}

@@ -27,7 +27,7 @@ import {
 import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
 import {
   cartelliniVisibili, conProvenienza, conservazioneDi, diStagione, esitoRilettura, finito as eFinito, ingredientiDaAggiungere, linkContatti, meseRoma, passiIngrediente, ricetteDelMese,
-  posaFumetto, saluto, storieDi, testoAggiunti, testoRichiesta, vistaIniziale, zoomVerso,
+  anteToccata, posaFumetto, saluto, storieDi, testoAggiunti, testoRichiesta, vistaIniziale, zoomVerso,
 } from "./negozio.js";
 import { LABORATORIO, RICETTE, SALUTI, STAGIONI } from "./contenuti.js";
 
@@ -2034,54 +2034,62 @@ function pallinoDi(c, i, scegli) {
   }, h("i"));
 }
 
+/** Ante valide di una foto intera (indirizzo e misure), nell'ordine dell'anta. */
+function anteDi(f) {
+  return (Array.isArray(f.ante) ? f.ante : [])
+    .filter((a) => a && typeof a.url === "string" && FOTO_SERVER.test(a.url))
+    .map((a) => ({ ...a, larghezza: a.larghezza > 0 ? a.larghezza : 3, altezza: a.altezza > 0 ? a.altezza : 4 }))
+    .sort((x, y) => (x.posizione ?? 0) - (y.posizione ?? 0));
+}
+
+/**
+ * Il banco in foto. Una foto con le ante (decisione del 15/12/2026) resta pulita, senza pallini: toccandola si apre a tutto
+ * schermo l'anta toccata, coi pallini, e si scorre fra le ante. Una foto senza ante ha i pallini sopra (fumetto al tocco)
+ * e si apre grande com'è.
+ */
 function bancoInFoto(foto, indice, contatore) {
-  // per ogni foto: i cartellini visibili, l'elemento della foto e il fumetto aperto
-  const viste = foto.map((f) => ({ f, cart: cartelliniVisibili(f.cartellini, prodotti()), el: null, aperto: -1, fumetto: null }));
-  const striscia = h("div", { class: "striscia-banco", role: "list", "aria-label": "Prodotti in questa foto" });
+  // per ogni foto: i cartellini visibili, le ante, l'elemento della foto e il fumetto aperto
+  const viste = foto.map((f) => ({ f, ante: anteDi(f), cart: cartelliniVisibili(f.cartellini, prodotti()), el: null, aperto: -1, fumetto: null }));
   const scegli = (v, k) => {
     v.fumetto?.remove();
     v.fumetto = null;
     v.aperto = k;
     v.el.classList.toggle("aperta", k >= 0);
     v.el.querySelectorAll(".pallino").forEach((b, j) => b.classList.toggle("scelto", j === k));
-    striscia.querySelectorAll("button").forEach((b, j) => b.classList.toggle("scelto", j === k));
     if (k < 0) return;
     const c = v.cart[k];
     const W = v.el.clientWidth, H = v.el.clientHeight;
     v.fumetto = mostraFumetto(v.el, c, (W * c.x) / 100, (H * c.y) / 100, W, v.el.querySelectorAll(".pallino")[k]);
-    striscia.children[k]?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-  };
-  const disegnaStriscia = (v) => {
-    striscia.replaceChildren(...v.cart.map((c, k) =>
-      h("button", { class: `chip-banco${c.finito ? " finito" : ""}`, type: "button", role: "listitem", onclick: () => scegli(v, v.aperto === k ? -1 : k) },
-        c.nome, h("b", null, c.finito ? "finito" : c.prezzoTesto))
-    ));
   };
   const scorri = h(
     "div",
     { class: "banco-scorri", tabindex: "0", "aria-label": "Il banco in foto: scorra di lato per le altre foto" },
     viste.map((v, i) => {
+      const conAnte = v.ante.length > 0;
       v.el = h(
         "div",
         {
-          class: "banco-foto",
+          class: `banco-foto${conAnte ? " con-ante" : ""}`,
           style: `aspect-ratio:${v.f.larghezza} / ${v.f.altezza}`,
           role: "group",
-          "aria-label": `Banco ${i + 1} di ${foto.length}: tocchi la foto per vederla grande`,
+          "aria-label": conAnte
+            ? `Banco ${i + 1} di ${foto.length}: tocchi un'anta per vederla da vicino coi prezzi`
+            : `Banco ${i + 1} di ${foto.length}: tocchi la foto per vederla grande`,
           onclick: (e) => {
             if (v.aperto >= 0) return scegli(v, -1);
             const r = v.el.getBoundingClientRect();
-            apriBancoGrande(v.f, v.cart, (e.clientX - r.left) / Math.max(1, r.width));
+            const px = (e.clientX - r.left) / Math.max(1, r.width);
+            if (conAnte) apriBancoGrande(v.ante, anteToccata(px, v.ante.length), 0.5);
+            else apriBancoGrande([v.f], 0, px);
           },
         },
         h("img", { src: v.f.url, alt: "", width: v.f.larghezza, height: v.f.altezza, loading: i === 0 ? null : "lazy", decoding: "async" }),
-        h("span", { class: "lente-banco", "aria-hidden": "true" }, icona(SVG.lente), "Ingrandisci"),
-        v.cart.map((c, k) => pallinoDi(c, k, () => scegli(v, v.aperto === k ? -1 : k))),
+        h("span", { class: "lente-banco", "aria-hidden": "true" }, icona(SVG.lente), conAnte ? "Tocchi un'anta" : "Ingrandisci"),
+        conAnte ? null : v.cart.map((c, k) => pallinoDi(c, k, () => scegli(v, v.aperto === k ? -1 : k))),
       );
       return v.el;
     }),
   );
-  disegnaStriscia(viste[indice] ?? viste[0]);
   if (foto.length > 1) {
     let attesa = 0;
     scorri.addEventListener("scroll", () => {
@@ -2093,59 +2101,89 @@ function bancoInFoto(foto, indice, contatore) {
         S.bancoIndice = i;
         if (contatore) contatore.textContent = `Banco ${i + 1} di ${foto.length}`;
         punti.querySelectorAll("i").forEach((x, k) => x.classList.toggle("on", k === i));
-        disegnaStriscia(viste[i]);
       });
     }, { passive: true });
     // dopo un ridisegno lo scorrimento torna alla foto che si stava guardando
     if (indice > 0) requestAnimationFrame(() => { scorri.scrollLeft = indice * scorri.clientWidth; });
   }
   const punti = h("div", { class: "punti-banco", "aria-hidden": "true" }, foto.length > 1 ? foto.map((_, k) => h("i", { class: k === indice ? "on" : null })) : null);
-  return h("div", { class: "banco" }, scorri, punti, striscia);
+  return h("div", { class: "banco" }, scorri, punti);
 }
 
 /**
- * Foto del banco a tutto schermo, già ingrandita a riempire l'altezza e centrata dove si è toccato. Un dito sposta, due
- * dita ingrandiscono (fino a 5), il doppio tocco ingrandisce lì o torna indietro. I pallini e il fumetto restano della
- * stessa misura: più si ingrandisce, più si separano. Si chiude con la X o con Esc; la scheda del prodotto si apre sopra.
+ * Foto del banco a tutto schermo. Con una foto sola (senza ante) si apre già ingrandita a riempire l'altezza, centrata
+ * dove si è toccato. Con le ante si apre l'anta `inizio` intera e un dito scorre fra le ante; ingrandita, un dito la
+ * sposta. Due dita ingrandiscono (fino a 5), il doppio tocco ingrandisce lì o torna indietro. I pallini e il fumetto
+ * restano della stessa misura. Si chiude con la X o con Esc; la scheda del prodotto si apre sopra.
+ * @param {any[]} elenco foto da mostrare (una foto intera, o le ante) @param {number} inizio @param {number} px
  */
-function apriBancoGrande(f, cart, px) {
+function apriBancoGrande(elenco, inizio, px) {
   document.querySelector(".banco-grande")?.remove();
   const W0 = () => window.innerWidth, H0 = () => window.innerHeight;
-  let { base, z } = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, px);
-  let aperto = -1, fumetto = null;
-  const tela = h("div", { class: "tela-banco" }, h("img", { src: f.url, alt: "", decoding: "async", draggable: "false" }));
-  const aiuto = h("div", { class: "aiuto-banco" }, cart.length ? "Scorra di lato · tocchi un pallino" : "Scorra di lato · due dita per ingrandire");
-  const vista = h("div", { class: "banco-grande", role: "dialog", "aria-modal": "true", "aria-label": "Il banco a tutto schermo" },
-    tela,
+  const ante = elenco.length > 1 || elenco[0]?.posizione > 4;
+  // vista di partenza: l'anta intera (ingrandimento 1); la foto sola riempie l'altezza come prima
+  const partenza = (f, x) => {
+    const v = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, x);
+    return ante ? { base: v.base, z: zoomVerso(v.z, 1, W0() / 2, H0() / 2, v.base, W0(), H0()) } : v;
+  };
+  const pannelli = elenco.map((f, i) => {
+    const cart = cartelliniVisibili(f.cartellini, prodotti());
+    const tela = h("div", { class: "tela-banco" }, h("img", { src: f.url, alt: "", decoding: "async", draggable: "false", loading: Math.abs(i - inizio) > 1 ? "lazy" : null }));
+    const p = { f, cart, tela, pallini: [], ...partenza(f, i === inizio ? px : 0.5) };
+    p.k0 = p.z.k;
+    p.pallini = cart.map((c, k) => pallinoDi(c, k, () => scegli(aperto === k ? -1 : k)));
+    p.pallini.forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
+    tela.append(...p.pallini);
+    return p;
+  });
+  let att = Math.min(Math.max(0, inizio), pannelli.length - 1);
+  let aperto = -1, fumetto = null, trascina = 0;
+  const striscia = h("div", { class: "striscia-ante" }, pannelli.map((p) => h("div", { class: "anta-grande" }, p.tela)));
+  const numero = ante ? h("span", { class: "numero-anta", "aria-live": "polite" }) : null;
+  const puntini = ante && pannelli.length > 1 ? h("div", { class: "punti-ante", "aria-hidden": "true" }, pannelli.map(() => h("i"))) : null;
+  const conPallini = pannelli.some((p) => p.cart.length);
+  const aiuto = h("div", { class: "aiuto-banco" },
+    ante && pannelli.length > 1 ? (conPallini ? "Scorra per le altre ante · tocchi un pallino" : "Scorra per le altre ante")
+      : conPallini ? "Due dita per ingrandire · tocchi un pallino" : "Due dita per ingrandire");
+  const vista = h("div", { class: "banco-grande", role: "dialog", "aria-modal": "true", "aria-label": ante ? "Le ante del banco a tutto schermo" : "Il banco a tutto schermo" },
+    striscia,
+    numero,
     h("button", { class: "chiudi-grande", type: "button", "aria-label": "Chiudi", onclick: () => chiudi() }, "×"),
+    puntini,
     aiuto);
-  const pallini = cart.map((c, k) => pallinoDi(c, k, () => scegli(aperto === k ? -1 : k)));
-  pallini.forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
-  tela.append(...pallini);
+  const qui = () => pannelli[att];
   const posaFumettoGrande = () => {
     fumetto?.remove();
     fumetto = null;
     if (aperto < 0) return;
-    const c = cart[aperto];
-    fumetto = mostraFumetto(vista, c, z.x + (base.w * z.k * c.x) / 100, z.y + (base.h * z.k * c.y) / 100, W0(), pallini[aperto]);
+    const p = qui(), c = p.cart[aperto];
+    fumetto = mostraFumetto(vista, c, p.z.x + (p.base.w * p.z.k * c.x) / 100, p.z.y + (p.base.h * p.z.k * c.y) / 100, W0(), p.pallini[aperto]);
   };
   const scegli = (k) => {
     aperto = k;
     vista.classList.toggle("aperta", k >= 0);
-    pallini.forEach((b, j) => b.classList.toggle("scelto", j === k));
+    qui().pallini.forEach((b, j) => b.classList.toggle("scelto", j === k));
     posaFumettoGrande();
   };
   let attesaFumetto = 0;
-  const applica = (anim) => {
-    tela.style.width = `${base.w}px`;
-    tela.style.height = `${base.h}px`;
-    tela.style.transition = anim ? "transform .3s cubic-bezier(.2,.8,.2,1)" : "none";
-    tela.style.transform = `translate(${z.x}px,${z.y}px) scale(${z.k})`;
-    tela.style.setProperty("--k", (1 / z.k).toFixed(4));
-    if (fumetto) {
+  const applica = (p, anim) => {
+    p.tela.style.width = `${p.base.w}px`;
+    p.tela.style.height = `${p.base.h}px`;
+    p.tela.style.transition = anim ? "transform .3s cubic-bezier(.2,.8,.2,1)" : "none";
+    p.tela.style.transform = `translate(${p.z.x}px,${p.z.y}px) scale(${p.z.k})`;
+    p.tela.style.setProperty("--k", (1 / p.z.k).toFixed(4));
+    if (fumetto && p === qui()) {
       clearTimeout(attesaFumetto);
       attesaFumetto = setTimeout(posaFumettoGrande, anim ? 300 : 0);
     }
+  };
+  const vai = (i, anim, spinta = 0) => {
+    if (i !== att && aperto >= 0) scegli(-1);
+    att = Math.min(Math.max(0, i), pannelli.length - 1);
+    striscia.style.transition = anim ? "transform .35s cubic-bezier(.2,.8,.2,1)" : "none";
+    striscia.style.transform = `translateX(${-att * W0() + spinta}px)`;
+    if (numero) numero.textContent = `Anta ${att + 1} di ${pannelli.length}`;
+    puntini?.querySelectorAll("i").forEach((x, k) => x.classList.toggle("on", k === att));
   };
   const dita = new Map();
   let prima = null, mosso = false, ultimoTocco = 0;
@@ -2159,6 +2197,8 @@ function apriBancoGrande(f, cart, px) {
       d: v.length > 1 ? Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y) : 0,
     };
   };
+  // un dito scorre fra le ante solo se l'anta è intera; ingrandita (o la foto sola) la sposta
+  const scorreAnte = () => pannelli.length > 1 && qui().z.k <= qui().k0 * 1.02;
   vista.addEventListener("pointerdown", (e) => {
     if (e.target.closest(".chiudi-grande")) return;
     vista.setPointerCapture(e.pointerId);
@@ -2172,22 +2212,37 @@ function apriBancoGrande(f, cart, px) {
     const s = stato();
     if (!prima || !s || s.n !== prima.n) { prima = s; return; }
     if (Math.hypot(s.cx - prima.cx, s.cy - prima.cy) > 4 || Math.abs(s.d - prima.d) > 4) mosso = true;
-    const spostata = { k: z.k, x: z.x + s.cx - prima.cx, y: z.y + s.cy - prima.cy };
-    z = zoomVerso(spostata, s.n === 2 && prima.d > 0 ? z.k * (s.d / prima.d) : z.k, s.cx, s.cy, base, W0(), H0());
-    applica(false);
+    const p = qui();
+    if (s.n === 1 && (trascina || scorreAnte())) {
+      trascina += s.cx - prima.cx;
+      const bordo = (att === 0 && trascina > 0) || (att === pannelli.length - 1 && trascina < 0);
+      vai(att, false, bordo ? trascina / 3 : trascina);
+    } else {
+      if (trascina) { trascina = 0; vai(att, true); }
+      const spostata = { k: p.z.k, x: p.z.x + s.cx - prima.cx, y: p.z.y + s.cy - prima.cy };
+      p.z = zoomVerso(spostata, s.n === 2 && prima.d > 0 ? p.z.k * (s.d / prima.d) : p.z.k, s.cx, s.cy, p.base, W0(), H0());
+      applica(p, false);
+    }
     prima = s;
   });
   const fine = (e) => {
     if (!dita.has(e.pointerId)) return;
     dita.delete(e.pointerId);
     prima = stato();
-    if (dita.size || mosso) return;
+    if (dita.size) return;
+    if (trascina) {
+      const passa = Math.abs(trascina) > W0() * 0.18 ? (trascina < 0 ? 1 : -1) : 0;
+      trascina = 0;
+      vai(att + passa, true);
+      return;
+    }
+    if (mosso) return;
     if (aperto >= 0) return scegli(-1); // tocco fuori: si chiude il fumetto
     const ora = Date.now();
     if (ora - ultimoTocco < 320) { // doppio tocco
-      const k0 = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, 0.5).z.k;
-      z = zoomVerso(z, z.k > k0 * 1.2 ? k0 : z.k * 2.2, e.clientX, e.clientY, base, W0(), H0());
-      applica(true);
+      const p = qui();
+      p.z = zoomVerso(p.z, p.z.k > p.k0 * 1.2 ? p.k0 : p.z.k * 2.2, e.clientX, e.clientY, p.base, W0(), H0());
+      applica(p, true);
       ultimoTocco = 0;
     } else ultimoTocco = ora;
   };
@@ -2195,15 +2250,23 @@ function apriBancoGrande(f, cart, px) {
   vista.addEventListener("pointercancel", fine);
   vista.addEventListener("wheel", (e) => {
     e.preventDefault();
-    z = zoomVerso(z, z.k * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX, e.clientY, base, W0(), H0());
-    applica(false);
+    const p = qui();
+    p.z = zoomVerso(p.z, p.z.k * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX, e.clientY, p.base, W0(), H0());
+    applica(p, false);
   }, { passive: false });
   const ridimensiona = () => {
-    ({ base, z } = vistaIniziale(W0(), H0(), f.larghezza / f.altezza, 0.5));
-    applica(false);
+    for (const p of pannelli) {
+      Object.assign(p, partenza(p.f, 0.5));
+      p.k0 = p.z.k;
+      applica(p, false);
+    }
+    vai(att, false);
   };
   const tastiGrande = (e) => {
-    if (e.key === "Escape" && !sovra.childElementCount) chiudi();
+    if (sovra.childElementCount) return;
+    if (e.key === "Escape") chiudi();
+    else if (e.key === "ArrowRight" && pannelli.length > 1) vai(att + 1, true);
+    else if (e.key === "ArrowLeft" && pannelli.length > 1) vai(att - 1, true);
   };
   const chiudi = () => {
     clearTimeout(attesaFumetto);
@@ -2216,7 +2279,8 @@ function apriBancoGrande(f, cart, px) {
   window.addEventListener("resize", ridimensiona);
   document.addEventListener("keydown", tastiGrande, true); // prima di chiudiFoglio: Esc chiude la scheda, non anche la vista
   document.body.append(vista);
-  applica(false);
+  pannelli.forEach((p) => applica(p, false));
+  vai(att, false);
   setTimeout(() => aiuto.classList.add("via"), 3200);
   vista.querySelector(".chiudi-grande").focus({ preventScroll: true });
 }
@@ -2231,7 +2295,8 @@ function apriSchedaBanco(p, cartellino) {
   const disegnaScheda = (nota) => {
     const attivo = document.activeElement;
     const tornaA = attivo && foglio.contains(attivo) ? attivo.getAttribute("data-fuoco") : null;
-    foglio.replaceChildren(...contenutoSchedaBanco(p, nota, disegnaScheda));
+    // replaceChildren scriverebbe «null» al posto delle parti assenti (es. la conservazione)
+    foglio.replaceChildren(...contenutoSchedaBanco(p, nota, disegnaScheda).filter(Boolean));
     (tornaA ? foglio.querySelector(`[data-fuoco="${tornaA}"]`) : null)?.focus({ preventScroll: true });
   };
   disegnaScheda(null);

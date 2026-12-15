@@ -331,3 +331,13 @@ export function zoomVerso(z, k, cx, cy, base, W, H) {
   const n = Math.min(ZOOM_MAX, Math.max(1, k));
   return limitaVista({ k: n, x: cx - (cx - z.x) * (n / z.k), y: cy - (cy - z.y) * (n / z.k) }, base, W, H);
 }
+
+/**
+ * Anta toccata sulla foto intera: le ante occupano la foto in parti uguali, da sinistra (`px` da 0 a 1 della larghezza).
+ * @param {number} px @param {number} quante
+ */
+export function anteToccata(px, quante) {
+  if (!(quante > 0)) return 0;
+  const x = Number.isFinite(px) ? px : 0;
+  return Math.min(quante - 1, Math.max(0, Math.floor(x * quante)));
+}
