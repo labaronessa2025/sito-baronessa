@@ -30,6 +30,7 @@ export const RICETTE = [
       dal("aglio", "aglio", "2 spicchi", 1),
       dal("peperoncini", "peperoncino", "1", 1),
       fuori("orecchiette", "350 g"),
+      fuori("salsiccia", "300 g"),
       OLIO,
       SALE,
     ],
@@ -37,8 +38,8 @@ export const RICETTE = [
       "Pulisca le cime di rapa: tenga le foglie più tenere e le cimette, tolga i gambi duri e le lavi bene.",
       "Porti a bollore abbondante acqua salata e vi cuocia le cime di rapa per circa 5 minuti.",
       "Aggiunga le orecchiette nella stessa acqua e le cuocia insieme alle verdure per il tempo indicato sulla confezione.",
-      "Nel frattempo scaldi in una padella ampia l'olio con l'aglio a fettine e il peperoncino, senza farli bruciare.",
-      "Scoli pasta e cime di rapa, le versi nella padella e le salti per un minuto. Serva subito con un filo d'olio a crudo.",
+      "Nel frattempo scaldi in una padella ampia l'olio con l'aglio a fettine e il peperoncino, senza farli bruciare. Unisca la salsiccia sbriciolata, senza budello, e la rosoli per 8-10 minuti finché è dorata.",
+      "Scoli pasta e cime di rapa, le versi nella padella con la salsiccia e le salti per un minuto. Serva subito con un filo d'olio a crudo.",
     ],
   },
   {
