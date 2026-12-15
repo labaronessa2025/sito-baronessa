@@ -27,7 +27,7 @@ import {
 import { firmaSaluto, fotoBanco, indirizzoPrivacy, percorsoFoto, rispostaChiedeScelta, sceltaNegozio, testoRitiro, voltoNegozio } from "./vetrina.js";
 import {
   cartelliniVisibili, conProvenienza, conservazioneDi, diStagione, esitoRilettura, finito as eFinito, ingredientiDaAggiungere, linkContatti, meseRoma, passiIngrediente, ricetteDelMese,
-  anteToccata, posaFumetto, saluto, storieDi, testoAggiunti, testoRichiesta, vistaIniziale, zoomVerso,
+  anteToccata, posaFumetto, ricettaNelTesto, saluto, storieDi, testoAggiunti, testoRichiesta, vistaIniziale, zoomVerso,
 } from "./negozio.js";
 import { LABORATORIO, RICETTE, SALUTI, STAGIONI } from "./contenuti.js";
 
@@ -2444,7 +2444,16 @@ function apriStorie(storie, titolo, volto, allaFine) {
     // il testo si legge già nel paragrafo sotto: l'alt dice solo che è la foto della storia
     const foto = h("img", { class: "foto-st", src: s.url, alt: `Foto della storia: ${titolo}` });
     scena.replaceChildren(h("img", { class: "sfondo-st", src: s.url, alt: "" }), foto);
-    if (testo) scena.append(h("p", { class: "testo-st" }, testo));
+    // una storia che parla di una ricetta («orecchiette con cime di rapa») porta alla ricetta, con «Aggiungi gli ingredienti»
+    const ricetta = ricettaNelTesto(testo, RICETTE);
+    if (testo) scena.append(h("p", { class: `testo-st${ricetta ? " con-ricetta" : ""}` }, testo));
+    if (ricetta) {
+      scena.append(h("button", {
+        class: "ricetta-st",
+        type: "button",
+        onclick: () => mostraRicetta(apriFoglioContenuti(ricetta.titolo, null), ricetta, null),
+      }, h("img", { src: ricetta.foto, alt: "" }), h("span", null, h("small", null, "Vedi la ricetta"), h("b", null, ricetta.titolo)), h("i", { "aria-hidden": "true" }, "›")));
+    }
     // il tempo (e la barra) partono quando la foto è arrivata, o dopo ATTESA_FOTO_STORIA su una rete lenta; una foto
     // arrivata tardi di una storia già lasciata non fa partire nulla
     if (ora instanceof HTMLElement) ora.style.animationPlayState = "paused";

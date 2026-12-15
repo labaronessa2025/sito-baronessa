@@ -341,3 +341,42 @@ export function anteToccata(px, quante) {
   const x = Number.isFinite(px) ? px : 0;
   return Math.min(quante - 1, Math.max(0, Math.floor(x * quante)));
 }
+
+const PAROLE_VUOTE = new Set(["con", "il", "lo", "la", "le", "gli", "di", "del", "della", "dei", "delle", "al", "alla", "allo", "ai", "alle", "in", "per", "da", "un", "una", "e", "ed", "d"]);
+/** Parole utili di un testo: minuscole, senza accenti, senza parole vuote; ognuna ridotta alla radice (senza l'ultima vocale). */
+function radici(testo) {
+  return String(testo ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z]+/g, " ")
+    .split(" ")
+    .filter((p) => p.length >= 3 && !PAROLE_VUOTE.has(p))
+    .map((p) => p.replace(/[aeiou]$/, ""));
+}
+
+/**
+ * La ricetta di cui parla il testo di una storia (per il tasto «Vedi la ricetta»), oppure null. Una ricetta vale se il testo
+ * contiene tutte le parole utili del titolo, o almeno due («orecchiette con cime di rapa» → «Orecchiette con le cime di
+ * rapa»); singolare e plurale contano uguale (cima/cime). A parità vince quella con più parole trovate, poi la prima.
+ * @template {{ titolo: string }} R
+ * @param {unknown} testo
+ * @param {R[] | null | undefined} ricette
+ * @returns {R | null}
+ */
+export function ricettaNelTesto(testo, ricette) {
+  if (!Array.isArray(ricette) || typeof testo !== "string" || !testo.trim()) return null;
+  const nelTesto = new Set(radici(testo));
+  let meglio = null;
+  let punti = 0;
+  for (const r of ricette) {
+    const chiavi = [...new Set(radici(r?.titolo))];
+    if (!chiavi.length) continue;
+    const trovate = chiavi.filter((c) => nelTesto.has(c)).length;
+    if ((trovate === chiavi.length || trovate >= 2) && trovate > punti) {
+      meglio = r;
+      punti = trovate;
+    }
+  }
+  return meglio;
+}
