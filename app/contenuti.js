@@ -335,7 +335,7 @@ export const STAGIONI = {
   "mele-granny-smith": { mesi: MELE, conservazione: MELA },
   "mele-pink-lady": { mesi: MELE, conservazione: MELA },
   "mele-stark-red-delicious": { mesi: MELE, conservazione: MELA },
-  "melone-giallo": { mesi: [7, 8, 9, 10, 11, 12], conservazione: "Intero, in un luogo fresco e asciutto. Tagliato, in frigo coperto per 2-3 giorni." },
+  "melone-giallo": { mesi: [7, 8, 9, 10, 11], conservazione: "Intero, in un luogo fresco e asciutto. Tagliato, in frigo coperto per 2-3 giorni." },
   "melone-retato": { mesi: ESTATE, conservazione: "Intero a temperatura ambiente finché profuma. Tagliato, in frigo coperto per 2-3 giorni." },
   "mirtilli": { mesi: ESTATE, conservazione: "In frigo nella loro vaschetta, senza lavarli: si lavano solo prima di mangiarli. Fino a 5 giorni." },
   "more": { mesi: [7, 8, 9], conservazione: BACCHE },

@@ -8,7 +8,10 @@ import {
   avvisoAttivo, CHIAVE_CONSENSO, cambiaPreferenza, interruttori, mostraAvvisami, mostraInterruttori, preferenzeDaIo, registraConsenso, riprovaConsenso,
   notaPush, preferenzeConAvvisami, schermoDaNotifica, TESTO_BLOCCATE, TESTO_RIQUADRO, preferenzeAttuali, ioConOrdine, ioConCliente,
 } from "./notifiche.js";
-import { allaNotifica, apriFuori, baseApi, chiediNotifiche, copiaChiave, deveRegistrareSw, nativa, rinnovaNotifiche, ripristinaChiave } from "./nativa.js";
+import {
+  allaNotifica, apriFuori, baseApi, chiediNotifiche, copiaChiave, deveRegistrareSw, leggiScontrinoNativo, luminositaMassima, nativa, rinnovaNotifiche,
+  ripristinaChiave,
+} from "./nativa.js";
 import {
   aPezzi, cambia, corpoOrdine, costoConsegna, formatoPrezzo, importoCent, kgCirca, mancaAlMinimo, pezziTesto, quantitaRigaTesto,
   quantitaTesto, regolaConsegna, riconcilia, testoMinimo, totaleCent,
@@ -30,6 +33,12 @@ import {
   anteToccata, posaFumetto, ricettaNelTesto, saluto, storieDi, testoAggiunti, testoRichiesta, vistaIniziale, zoomVerso,
 } from "./negozio.js";
 import { LABORATORIO, RICETTE, SALUTI, STAGIONI } from "./contenuti.js";
+import {
+  anteprimaLettura, buoniUsabili, cartaDalServer, caselleNuove, corpoScontrino, dataBreve, dettaglioBuono, euro, linkInvito, normalizzaCodiceAmico, scontoMostrato,
+  negozioConTessera, senzaExif, sottoDifferenza, TESSERA, tesseraAccesa, testoAmico, testoDifferenza, testoEsito, testoMovimento, testoOmaggio, testoPremiati, testoProssimo,
+  testoSpese, titoloBuono, unaVolta, valoreBuono,
+} from "./tessera.js";
+import { leggiScontrino } from "./scontrino.js";
 
 // ------------------------------------------------------------------ ambiente
 const qs = new URLSearchParams(location.search);
@@ -67,6 +76,8 @@ const K = {
   notificheChieste: "baronessa.notifiche-chieste",
   // app iOS: il cliente ha detto sì ma le preferenze non sono ancora arrivate al server (si riprova a ogni apertura)
   consenso: CHIAVE_CONSENSO,
+  // saldo dei timbri all'ultimo sguardo alla carta: le caselle riempite dopo si animano alla prossima apertura
+  saldoVisto: "baronessa.saldoVisto",
 };
 function leggiJson(k, pred) {
   try {
@@ -107,6 +118,12 @@ const S = {
   sezione: null, // GET /negozio: { negozio, apertura, banco, storie }; null finché non risponde
   erroreSezione: null,
   bancoIndice: 0, // foto del banco in vista: resta allo stesso punto quando lo schermo si ridisegna
+  tessera: null, // GET /tessera; null finché non risponde
+  erroreTessera: null, // { stato, errore } dell'ultima lettura fallita
+  caselleNuove: [], // caselle della carta da animare (segnaCaselleNuove)
+  buonoScelto: null, // id del buono della tessera scelto per l'ordine («Usa un buono»): vale solo se è fra gli usabili
+  codiceAmico: "", // «Codice di un amico» scritto in registrazione (solo per questa sessione)
+  esitoAmico: null, // riga gentile con l'esito del codice amico, mostrata nella consegna
 };
 if (typeof S.carrello !== "object" || Array.isArray(S.carrello)) S.carrello = {};
 
@@ -125,6 +142,8 @@ let api = nuovaApi();
 }
 /** Senza chiave, o con una chiave che il server non riconosce più: il negozio si sceglie e si manda col catalogo. */
 const senzaChiave = () => !api.haChiave() || api.chiaveRifiutata();
+/** La Tessera è accesa nel negozio che il cliente sta usando (Task 19): senza, nulla della Tessera si vede né si manda. */
+const tesseraQui = () => tesseraAccesa(S.negozio);
 
 const salvaCarrello = () => scriviJson(K.carrello, S.carrello);
 const salvaConsegna = () => {
@@ -164,6 +183,9 @@ function icona(svg) {
   return s;
 }
 const SVG = {
+  goccia: '<svg viewBox="0 0 24 24"><path d="M12 3c2 3 6 4 6 9a6 6 0 0 1-12 0c0-5 4-6 6-9z" fill="#0b2a13"/></svg>',
+  fotocamera: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  medaglia: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="14" r="6"/><path d="M8.5 9 6 3h4l2 4 2-4h4l-2.5 6"/></svg>',
   lente: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M11 8v6M8 11h6"/></svg>',
   persona: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
   cerca: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
@@ -229,8 +251,19 @@ const scelte = () => scelteConsegna(S.consegna, S.carrello, prodotti(), S.catalo
 /** Regola del comune scelto, solo con la consegna. */
 const regolaScelta = () => (scelte().modalita === "consegna" ? regolaConsegna(consegne(), S.consegna.comune) : null);
 const costoScelto = () => costoConsegna(scelte().modalita, regolaScelta());
-/** Totale stimato: prodotti più il costo di consegna del comune scelto (il minimo resta sui soli prodotti). */
-const totaleStimato = () => totaleCarrello() + costoScelto();
+/**
+ * Buoni della tessera che si possono usare in questo ordine (stesse regole di POST /ordine); vuoto senza tessera letta.
+ * La scelta vale solo se il buono è ancora fra questi: un id vecchio non arriva mai al server.
+ */
+const buoniDisponibili = () =>
+  S.tessera && tesseraQui() ? buoniUsabili(S.tessera.buoni, totaleCarrello(), new Date(), S.tessera.haSpese === true) : [];
+const buonoInUso = () => (S.buonoScelto ? buoniDisponibili().find((b) => b.id === S.buonoScelto) ?? null : null);
+/** Sconto del buono scelto sulla merce stimata (l'omaggio non sconta). */
+const scontoScelto = () => scontoMostrato(buonoInUso(), totaleCarrello());
+/** Totale stimato: prodotti più il costo di consegna del comune scelto, meno il buono (il minimo resta sui soli prodotti). */
+const totaleStimato = () => totaleCarrello() + costoScelto() - scontoScelto();
+/** Spesa che conta per i timbri: la merce meno il buono, mai la consegna. */
+const spesaTimbri = () => totaleCarrello() - scontoScelto();
 
 /** Il comune salvato deve essere fra quelli del negozio; un negozio senza comuni fa solo ritiro. */
 function allineaConsegna() {
@@ -246,8 +279,9 @@ function allineaConsegna() {
 /** Negozio mandato dal server (catalogo, io, registra, ricollega): l'unico da cui nascono volto, firma e paese. */
 function impostaNegozio(n) {
   if (!n || typeof n !== "object" || typeof n.id !== "string") return;
-  S.negozio = n;
-  scriviJson(K.vista, n);
+  // un negozio arrivato senza `tessera` (ripiego del server) tiene quella già nota dello stesso negozio (Task 19)
+  S.negozio = negozioConTessera(S.negozio, n);
+  scriviJson(K.vista, S.negozio);
   // con la chiave il negozio è quello della chiave: lo si ricorda anche come scelta
   if (!senzaChiave()) api.scegliNegozio(n.id);
 }
@@ -429,11 +463,22 @@ function schermoCorrente() {
   const n = location.hash.slice(1);
   return SCHERMI[n] ? n : "inizio";
 }
+/**
+ * Lo schermo da disegnare: `#tessera` in un negozio con la Tessera spenta porta alla home (Task 19). Finché il negozio non
+ * si sa (prima apertura, cambio negozio) si resta: arriva col catalogo, che poi ridisegna.
+ */
+function schermoVero(nome) {
+  if (nome === "tessera" && S.negozio && !tesseraQui()) {
+    history.replaceState(null, "", "#inizio");
+    return "inizio";
+  }
+  return nome;
+}
 function disegna() {
   if (timer) clearInterval(timer);
   timer = null;
   chiudiFoglio();
-  const nome = schermoCorrente();
+  const nome = schermoVero(schermoCorrente());
   if (nome === "consegna" && !S.idem && quanti() > 0) {
     // l'idem nasce all'apertura della consegna e resta finché l'ordine non è accettato
     S.idem = nuovoIdem();
@@ -447,6 +492,9 @@ function disegna() {
     caricaSezione();
     rileggiCatalogo();
   }
+  // la tessera si rilegge a ogni apertura: timbri e buoni cambiano con le spese; carrello e consegna la leggono per
+  // «Usa un buono»
+  if (tesseraQui() && (nome === "tessera" || ((nome === "carrello" || nome === "consegna") && !senzaChiave()))) caricaTessera();
   const el = schermo(nome);
   el.classList.add("entra");
   main.replaceChildren(el);
@@ -456,7 +504,7 @@ function disegna() {
 /** Ridisegna lo schermo corrente senza animazione e senza perdere lo scorrimento. */
 function ridisegna() {
   const y = window.scrollY;
-  const el = schermo(schermoCorrente());
+  const el = schermo(schermoVero(schermoCorrente()));
   main.replaceChildren(el);
   window.scrollTo(0, y);
 }
@@ -476,29 +524,7 @@ function testa(titolo, indietro, destra) {
   );
 }
 
-// ------------------------------------------------------------------ foglio «In arrivo»
-const IN_ARRIVO = {
-  Tessera: "La tessera con timbri e premi arriva presto nell'app.",
-};
-function apriFoglio(nome) {
-  chiudiFoglio();
-  const chiudi = () => chiudiFoglio();
-  const velo = h(
-    "div",
-    { class: "velo", onclick: (e) => e.target === velo && chiudi() },
-    h(
-      "div",
-      { class: "foglio", role: "dialog", "aria-modal": "true", "aria-labelledby": "titolo-arrivo" },
-      h("div", { class: "maniglia" }),
-      h("h3", { id: "titolo-arrivo" }, "In arrivo"),
-      h("p", null, `${IN_ARRIVO[nome]} Intanto può ordinare la spesa.`),
-      h("button", { class: "bott p", onclick: () => vai("ordina") }, "Ordini ora"),
-      h("button", { class: "bott c", onclick: chiudi }, "Chiudi"),
-    ),
-  );
-  sovra.replaceChildren(velo);
-  velo.querySelector(".bott.c").focus();
-}
+// ------------------------------------------------------------------ livello sopra lo schermo (fogli, storie, buono)
 // ciò che il livello sopra lo schermo lascia acceso (il tempo delle storie, i tasti freccia): si spegne alla chiusura
 let pulisciSovra = null;
 function chiudiFoglio() {
@@ -567,13 +593,13 @@ function inizio() {
         S.catalogo ? h("span", { class: "pill", style: "background:#fff;color:#c2470f" }, testoTasto(prodotti())) : null,
         h("img", { class: "frutto", src: "img/cachi.webp", alt: "", style: "width:150px;right:-30px;top:40px;transform:rotate(10deg)" }),
         () => vai("offerte")),
-      tasto("t3", "Tessera", "Timbri e premi", h("span", { class: "pill", style: "background:#10300f;color:#c6ec4f" }, "In arrivo"),
-        icona(SVG.tessera), () => apriFoglio("Tessera")),
+      // la Tessera solo dove è accesa (Task 19); senza, il Negozio prende tutta la riga
+      tesseraQui() ? tasto("t3", "Tessera", "Timbri e premi", null, icona(SVG.tessera), () => vai("tessera")) : null,
       // la foto del banco è di un solo negozio: altrove la scheda resta senza foto, con un frutto come le altre
       fotoBanco(S.negozio)
-        ? tasto("t4 banco", "Negozio", "Il banco in foto", null,
+        ? tasto(`t4 banco${tesseraQui() ? "" : " largo"}`, "Negozio", "Il banco in foto", null,
           h("div", { class: "cerchio", "aria-hidden": "true" }, "›"), () => vai("negozio"))
-        : tasto("t4", "Negozio", "Il negozio in foto", null,
+        : tasto(`t4${tesseraQui() ? "" : " largo"}`, "Negozio", "Il negozio in foto", null,
           [h("img", { class: "frutto", src: "img/zucca.webp", alt: "", style: "width:150px;right:-26px;top:46px;transform:rotate(-8deg)" }),
             h("div", { class: "cerchio", "aria-hidden": "true" }, "›")], () => vai("negozio")),
     ),
@@ -621,6 +647,9 @@ function sceltaSchermo() {
     S.catalogo = null;
     S.sezione = null; // banco e storie sono del negozio scelto
     S.erroreSezione = null;
+    S.tessera = null; // la tessera è del negozio
+    S.buonoScelto = null;
+    memoria.scrivi(K.saldoVisto, null);
     vai("inizio");
     caricaCatalogo();
   };
@@ -936,6 +965,7 @@ function carrello() {
       { class: "dentro" },
       avvisoCarrello(),
       ids.map((id) => rigaCarrello(id)).filter(Boolean),
+      avvisoTimbro(),
       rigaConsegna(),
       h(
         "div",
@@ -951,16 +981,94 @@ function carrello() {
   return h("section", { "aria-label": "Carrello" }, testa("Carrello", "ordina"), h("div", { class: "foglio" }, corpo));
 }
 
-/** Prodotti e costo di consegna del comune scelto, solo se la consegna costa qualcosa (come nei messaggi del negozio). */
+/**
+ * Prodotti, costo di consegna del comune scelto e buono scelto: solo se la consegna costa qualcosa o c'è un buono (come
+ * nei messaggi del negozio). L'omaggio non sconta: si mostra la riga da preparare.
+ */
 function rigaConsegna() {
   const costo = costoScelto();
-  if (costo <= 0) return null;
+  const buono = buonoInUso();
+  if (costo <= 0 && !buono) return null;
   const dato = (a, b) => h("div", { class: "dato" }, h("span", null, a), h("span", null, b));
   return h(
     "div",
     { class: "conferma-box costi" },
     dato("Prodotti", `circa ${formatoPrezzo(totaleCarrello())}`),
-    dato(`Consegna a ${S.consegna.comune}`, formatoPrezzo(costo)),
+    costo > 0 ? dato(`Consegna a ${S.consegna.comune}`, formatoPrezzo(costo)) : null,
+    buono
+      ? typeof buono.valoreCent === "number"
+        ? dato(titoloBuono(buono), `− ${formatoPrezzo(scontoScelto())}`)
+        : dato(testoOmaggio(buono.descrizione), "in regalo")
+      : null,
+  );
+}
+
+/**
+ * «Spenda la differenza» (anteprima approvata): con 5 € o più oltre la decina, quanto manca al timbro successivo. La spesa
+ * è la merce meno il buono, mai la consegna. Si ridisegna a ogni cambio del carrello e del buono.
+ */
+function avvisoTimbro() {
+  if (!tesseraQui()) return null;
+  const spesa = spesaTimbri();
+  const testo = testoDifferenza(spesa);
+  if (!testo) return null;
+  return h(
+    "div",
+    { class: "avv-timbro", role: "status" },
+    h("span", { class: "mini" }, icona(SVG.goccia)),
+    h("span", null, h("b", null, testo), h("small", null, sottoDifferenza(spesa))),
+  );
+}
+
+/** Buoni attivi e liberi che non si possono ancora usare solo perché la merce è sotto il loro minimo. */
+function buoniSottoMinimo() {
+  if (!S.tessera || !tesseraQui()) return [];
+  const adesso = new Date();
+  const tutti = buoniUsabili(S.tessera.buoni, Number.MAX_SAFE_INTEGER, adesso, S.tessera.haSpese === true);
+  const ora = new Set(buoniDisponibili().map((b) => b.id));
+  return tutti.filter((b) => !ora.has(b.id));
+}
+
+/**
+ * «Usa un buono»: uno solo per ordine, scelto fra quelli usabili adesso; il buono in euro scala il totale stimato,
+ * l'omaggio aggiunge la sua riga. Niente sezione se il cliente non ha buoni.
+ */
+function sceltaBuono() {
+  const usabili = buoniDisponibili();
+  const sotto = buoniSottoMinimo();
+  if (usabili.length === 0 && sotto.length === 0) return null;
+  const scelto = buonoInUso()?.id ?? "";
+  const scegli = (id) => {
+    S.buonoScelto = id || null;
+    ridisegna();
+  };
+  const voce = (id, titolo, sottotitolo) =>
+    h(
+      "button",
+      { type: "button", role: "radio", "aria-checked": id === scelto ? "true" : "false", class: `fascia${id === scelto ? " on" : ""}`, onclick: () => scegli(id) },
+      h("div", null, h("b", null, titolo), sottotitolo ? h("span", null, sottotitolo) : null),
+      h("i"),
+    );
+  const adesso = new Date();
+  return h(
+    "div",
+    { class: "scelta-buono" },
+    h("h5", { class: "sez-t" }, "Usa un buono"),
+    usabili.length
+      ? h(
+        "div",
+        { class: "fasce", role: "radiogroup", "aria-label": "Usa un buono" },
+        usabili.map((b) =>
+          voce(
+            b.id,
+            typeof b.valoreCent === "number" ? `${titoloBuono(b)} · ${valoreBuono(b)}` : testoOmaggio(b.descrizione),
+            dettaglioBuono(b, adesso),
+          )
+        ),
+        voce("", "Nessun buono", null),
+      )
+      : null,
+    sotto.length ? h("p", { class: "riga-anti" }, `I buoni della tessera valgono da ${euro(TESSERA.minimoBuonoCent)} di spesa.`) : null,
   );
 }
 
@@ -1159,6 +1267,7 @@ function consegna() {
       h("h5", { class: "sez-t" }, "I suoi dati"),
       campoTesto("Nome e cognome", "nome", { max: 60, auto: "name", esempio: "Maria Rossi" }),
       campoTesto("Telefono", "telefono", { max: 20, tipo: "tel", auto: "tel", modo: "tel", esempio: "333 123 4567" }),
+      campoCodiceAmico(),
     );
   }
 
@@ -1225,6 +1334,9 @@ function consegna() {
     h("p", { style: "font:500 12.5px Figtree;color:var(--muto)" }, s.modalita === "ritiro" ? "Si paga al ritiro." : "Si paga alla consegna."),
     campoTesto("Note per il negozio (facoltative)", "note", { area: true, max: 200, esempio: "Per esempio: citofono rotto, chiamare" }),
     // append del DOM: un null diventerebbe il testo «null»
+    sceltaBuono() ?? "",
+    S.esitoAmico ? h("p", { class: "ok-msg", role: "status" }, S.esitoAmico) : "",
+    avvisoTimbro() ?? "",
     rigaConsegna() ?? "",
     h(
       "div",
@@ -1239,6 +1351,33 @@ function consegna() {
   // il messaggio e lo stato del tasto si aggiornano anche senza ridisegnare (mentre si invia)
   queueMicrotask(aggiornaInvio);
   return sezione;
+}
+
+/**
+ * «Codice di un amico» (facoltativo), solo in registrazione: spazi tolti e maiuscolo mentre scrive. Un codice sbagliato
+ * non blocca mai: l'esito arriva come riga gentile.
+ */
+function campoCodiceAmico() {
+  if (!tesseraQui()) return ""; // dentro un append: "" e non null
+  return h(
+    "label",
+    { class: "campo" },
+    h("span", null, "Codice di un amico (facoltativo)"),
+    h("input", {
+      type: "text",
+      value: S.codiceAmico,
+      maxLength: 12,
+      autocomplete: "off",
+      autocapitalize: "characters",
+      spellcheck: false,
+      placeholder: "Per esempio: K7P4MN",
+      oninput: (e) => {
+        const v = normalizzaCodiceAmico(e.target.value);
+        S.codiceAmico = v;
+        if (e.target.value !== v) e.target.value = v;
+      },
+    }),
+  );
 }
 
 function aggiornaInvio() {
@@ -1302,7 +1441,7 @@ async function invia(provvisorio = false) {
     }
     if (chiediDati()) {
       // il negozio è quello del catalogo che sta guardando
-      const r = await api.registra(c.nome.trim(), c.telefono.trim(), negozioDelCatalogo(), provvisorio === true);
+      const r = await api.registra(c.nome.trim(), c.telefono.trim(), negozioDelCatalogo(), provvisorio === true, tesseraQui() ? S.codiceAmico : "");
       if (!r.ok) {
         if (r.stato === 409 && r.extra?.ricollega) {
           S.ricollega = { telefono: c.telefono.trim() };
@@ -1317,6 +1456,22 @@ async function invia(provvisorio = false) {
       S.esitoIo = "riconosciuta";
       S.io = ioConCliente(S.io, r.dati.cliente);
       impostaNegozio(r.dati.negozio);
+      S.codiceAmico = "";
+      if (r.dati.amico === "ok") {
+        // il buono di benvenuto vale solo sulla prima spesa, cioè questo ordine: ci si ferma prima dell'invio, così il
+        // cliente lo vede (già scelto, se la spesa basta) e invia di nuovo (stesso idem, carrello intatto)
+        await caricaTessera();
+        const benvenuto = buoniDisponibili().find((b) => b.soloPrimaSpesa === true);
+        if (benvenuto) S.buonoScelto = benvenuto.id;
+        S.esitoAmico = benvenuto
+          ? `Codice amico valido: il buono da ${euro(TESSERA.amicoCent)} è già scelto qui sopra. Controlli e invii l'ordine.`
+          : `Codice amico valido: il buono da ${euro(TESSERA.amicoCent)} vale solo su questo primo ordine, da ${euro(TESSERA.minimoBuonoCent)} di spesa. Aggiunga prodotti per usarlo, o invii l'ordine così.`;
+        S.erroreConsegna = null;
+        S.inviando = false;
+        return ridisegna();
+      }
+      // codice sbagliato o numero già visto: l'ordine parte lo stesso, la riga gentile si vede nella conferma
+      esitoAmicoConferma = testoAmico(r.dati.amico);
     }
     // modalità e fascia che valgono (con l'antispreco: ritiro oggi pomeriggio)
     const s = scelte();
@@ -1325,24 +1480,35 @@ async function invia(provvisorio = false) {
       S.idem = nuovoIdem();
       memoria.scrivi(K.idem, S.idem);
     }
+    // il buono si decide adesso, fra quelli usabili: un id vecchio non parte mai
+    const buonoId = buonoInUso()?.id ?? null;
     const r = await api.ordina(corpoOrdine(S.carrello, {
       idem: S.idem, modalita: s.modalita, data, fascia, indirizzo: c.indirizzo, comune: c.comune, pagamento: c.pagamento, note: c.note,
+      buonoId,
     }));
     if (r.ok) return ordineAccettato(r.dati);
-    await ordineRifiutato(r);
+    await ordineRifiutato(r, buonoId !== null);
   } finally {
     S.inviando = false;
     aggiornaInvio();
   }
 }
 
+/** Riga dell'esito del codice amico da mostrare nella conferma dell'ordine che segue la registrazione. */
+let esitoAmicoConferma = null;
+
 /** Sigla del negozio del catalogo mostrato (per registra e ricollega senza chiave). */
 const negozioDelCatalogo = () => S.catalogo?.negozio?.id ?? api.negozioScelto();
 
 function ordineAccettato(dati) {
   // solo con 200/201 si svuotano carrello e idem
-  S.ultimo = { ordine: dati.ordine, whatsapp: dati.whatsapp };
+  // `amico`: la riga sull'esito del codice amico della registrazione appena fatta (solo per questo ordine)
+  S.ultimo = { ordine: dati.ordine, whatsapp: dati.whatsapp, ...(esitoAmicoConferma ? { amico: esitoAmicoConferma } : {}) };
   scriviJson(K.ultimo, S.ultimo);
+  // il buono scelto ora è impegnato nell'ordine; l'esito del codice amico è già stato mostrato
+  S.buonoScelto = null;
+  S.esitoAmico = null;
+  esitoAmicoConferma = null;
   S.carrello = {};
   salvaCarrello();
   S.idem = null;
@@ -1354,7 +1520,8 @@ function ordineAccettato(dati) {
   vai("conferma");
 }
 
-async function ordineRifiutato(r) {
+/** @param {any} r @param {boolean} [conBuono] l'ordine portava un buono della tessera */
+async function ordineRifiutato(r, conBuono = false) {
   if (r.stato === 409 && Array.isArray(r.extra?.cambiati)) {
     const g = await api.catalogo();
     if (g.ok) S.catalogo = g.dati;
@@ -1382,6 +1549,14 @@ async function ordineRifiutato(r) {
     // il testo del rifiuto resta per il passo consegna anche se prima si passa dal carrello
     S.erroreConsegna = r.errore;
     if (g.ok && allineaCarrello("Qualcosa è cambiato mentre sceglieva: controlli il carrello")) return vai("carrello");
+    return ridisegna();
+  }
+  if (conBuono && r.stato === 409) {
+    // il buono non vale più (scaduto, usato al banco, scelto in un altro ordine) o la spesa è sotto il suo minimo: si
+    // rileggono i buoni, la scelta si toglie, carrello e idem restano; il cliente invia di nuovo
+    S.buonoScelto = null;
+    await caricaTessera();
+    S.erroreConsegna = `${r.errore} L'ordine non è partito: lo invii di nuovo, con un altro buono o senza.`;
     return ridisegna();
   }
   if (r.stato === 423) {
@@ -1440,6 +1615,9 @@ function moduloRicollega({ spiegazione, telefono, dopo }) {
         S.riconosciuta = true;
         S.esitoIo = "riconosciuta";
         S.io = { cliente: r.dati.cliente, ordini: [] };
+        S.tessera = null; // tessera del profilo ritrovato
+        S.buonoScelto = null;
+        memoria.scrivi(K.saldoVisto, null);
         impostaNegozio(r.dati.negozio);
         // «Ho cambiato telefono» toglie al server tutte le iscrizioni alle notifiche, anche quella di questo telefono
         rinnovaNotifiche(api).then((e) => { if (e === "ok") S.iscritto = true; }).catch(() => {});
@@ -1476,7 +1654,15 @@ function righeOrdine(o) {
       ),
       h("span", null, `circa ${formatoPrezzo(importoCent(r.prezzoCent, r.qtaMilli))}`),
     )
-  ).concat(vociConsegna(o));
+  ).concat(vociConsegna(o), vociBuono(o));
+}
+
+/** Buono dell'ordine: lo sconto (già dentro il totale del server) o la riga dell'omaggio da preparare. */
+function vociBuono(o) {
+  const voci = [];
+  if (o.scontoBuonoCent > 0) voci.push(h("div", { class: "voce consegna" }, h("span", null, "Buono della tessera"), h("span", null, `− ${formatoPrezzo(o.scontoBuonoCent)}`)));
+  if (typeof o.omaggio === "string" && o.omaggio) voci.push(h("div", { class: "voce consegna" }, h("span", null, o.omaggio), h("span", null, "in regalo")));
+  return voci;
 }
 
 /** Costo di consegna dell'ordine (già dentro il totale del server), solo se c'è. */
@@ -1519,6 +1705,7 @@ function conferma() {
       h(
         "div",
         { class: "dentro" },
+        typeof S.ultimo.amico === "string" && S.ultimo.amico ? h("p", { class: "ok-msg", role: "status" }, S.ultimo.amico) : null,
         NATIVA && memoria.leggi(K.notificheChieste) !== "1" ? riquadroNotifiche() : null,
         wa ? h("a", { class: "bott p", href: wa, target: "_blank", rel: "noopener", onclick: apriNellApp(wa) }, "Invii il riepilogo su WhatsApp") : null,
         h("a", { class: "bott s", href: "#ordine", onclick: () => { S.ordineId = o.id; } }, "Segua l'ordine"),
@@ -1847,6 +2034,9 @@ function zonaElimina() {
               S.riconosciuta = false;
               S.esitoIo = null;
               S.io = null;
+              S.tessera = null;
+              S.buonoScelto = null;
+              memoria.scrivi(K.saldoVisto, null);
               S.consegna.nome = "";
               S.consegna.telefono = "";
               S.consegna.indirizzo = "";
@@ -2675,8 +2865,508 @@ function riquadroRichiesta() {
   return box;
 }
 
+// ------------------------------------------------------------------ Tessera
+// Carta con i timbri, scontrino, buoni, porta un amico, livello e medaglie, compleanno, movimenti (spec, «Cosa vede il
+// cliente»); aspetto delle anteprime approvate il 16/12. Si legge da GET /tessera a ogni apertura.
+let tesseraInCorso = null;
+function caricaTessera() {
+  if (!tesseraInCorso) tesseraInCorso = chiediTessera().finally(() => (tesseraInCorso = null));
+  return tesseraInCorso;
+}
+async function chiediTessera() {
+  const prima = JSON.stringify([S.tessera, S.erroreTessera]);
+  const buoniPrima = chiaveBuoni();
+  if (senzaChiave()) {
+    S.tessera = null;
+    S.erroreTessera = null;
+  } else {
+    const r = await api.tessera();
+    if (r.ok) {
+      S.tessera = r.dati;
+      S.erroreTessera = null;
+      // le caselle nuove si segnano solo guardando la carta: dal carrello o dalla consegna non si consumano
+      if (schermoCorrente() === "tessera") segnaCaselleNuove(r.dati.saldo);
+    } else {
+      S.erroreTessera = { stato: r.stato, errore: r.errore };
+      // 403: la chiave non è più di un profilo; per rete o guasto resta l'ultima tessera vista
+      if (r.stato === 403) S.tessera = null;
+    }
+  }
+  const ora = schermoCorrente();
+  if (ora === "tessera" && JSON.stringify([S.tessera, S.erroreTessera]) !== prima) ridisegna();
+  // carrello e consegna si ridisegnano solo se cambiano i buoni da scegliere (un ridisegno toglie il fuoco ai campi)
+  else if ((ora === "carrello" || ora === "consegna") && chiaveBuoni() !== buoniPrima) ridisegna();
+}
+/** Cosa mostra «Usa un buono»: gli id usabili e quelli col minimo non raggiunto. */
+function chiaveBuoni() {
+  return JSON.stringify([buoniDisponibili().map((b) => b.id), buoniSottoMinimo().map((b) => b.id)]);
+}
+
+const PRIMA_CONFERMI = "Prima confermi il suo numero in negozio.";
+const MESI_COMPLEANNO = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+// il compleanno non ha anno: il 29 febbraio vale
+const GIORNI_MESE = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/**
+ * Caselle riempite dall'ultimo sguardo alla carta: si decidono all'arrivo della tessera (non a ogni ridisegno) e
+ * restano accese finché l'animazione non è finita; poi il saldo visto è quello di adesso.
+ */
+let tempoNuove = null;
+function segnaCaselleNuove(saldo) {
+  if (!Number.isFinite(saldo)) return;
+  const visto = memoria.leggi(K.saldoVisto);
+  S.caselleNuove = movimentoAmmesso() ? caselleNuove(visto === null ? null : Number(visto), saldo) : [];
+  memoria.scrivi(K.saldoVisto, String(saldo));
+  clearTimeout(tempoNuove);
+  if (S.caselleNuove.length) tempoNuove = setTimeout(() => (S.caselleNuove = []), 4000);
+}
+/** Le caselle si animano solo senza modalità semplice e senza riduzione del movimento. */
+const movimentoAmmesso = () =>
+  !document.body.classList.contains("semplice") && !(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+
+function schermoTessera() {
+  const t = S.tessera;
+  let corpo;
+  if (t) corpo = contenutoTessera(t);
+  else if (senzaChiave() || S.erroreTessera?.stato === 403) {
+    corpo = h(
+      "div",
+      { class: "ts-blocco ts-vuota" },
+      h("h3", null, "La sua tessera"),
+      h("p", null, `Un timbro ogni ${euro(TESSERA.centPerTimbro)} di spesa e, al decimo, un buono da ${euro(TESSERA.buonoCent)}. La tessera si attiva con il primo ordine: il profilo si crea da solo.`),
+      h("button", { class: "bott p", type: "button", onclick: () => vai("ordina") }, "Ordini ora"),
+    );
+  } else if (S.erroreTessera) {
+    corpo = h(
+      "div",
+      { class: "neg-stato" },
+      h("p", { class: "errore", role: "alert" }, S.erroreTessera.errore),
+      h("button", { class: "bott p", type: "button", onclick: () => { S.erroreTessera = null; ridisegna(); caricaTessera(); } }, "Riprovi"),
+    );
+  } else corpo = h("p", { class: "neg-stato carica" }, "Carico la tessera…");
+  return h("section", { class: "tessera", "aria-label": "Tessera" }, testa("Tessera", "inizio"), h("div", { class: "ts-corpo" }, corpo));
+}
+
+function contenutoTessera(t) {
+  return [
+    cartaTessera(t, S.caselleNuove),
+    t.provvisorio
+      ? h("div", { class: "avv" }, h("i", { class: "ic" }, "!"), h("div", null, h("strong", null, PRIMA_CONFERMI),
+        h("span", null, "Poi potrà aggiungere gli scontrini, invitare gli amici e segnare il compleanno.")))
+      : tastoScontrino(t.scontriniInVerifica),
+    bloccoBuoni(t.buoni),
+    bloccoAmico(t),
+    bloccoLivello(t),
+    bloccoCompleanno(t),
+    bloccoMovimenti(t.movimenti),
+  ];
+}
+
+function cartaTessera(t, nuove) {
+  // caselle e timbri mancanti dal server (M1): un saldo oltre la decina non svuota la carta, un debito si vede
+  const { piene, testo } = cartaDalServer(t);
+  const quante = piene.filter(Boolean).length;
+  const parti = /^(Ancora )(\d+ timbr[oi])(.*)$/.exec(testo);
+  const nome = S.io?.cliente?.nome || S.consegna.nome || "";
+  return h(
+    "div",
+    { class: "ts-carta" },
+    h(
+      "div",
+      { class: "ts-r1" },
+      h("span", { class: "ts-marchio" }, h("img", { src: "img/logo.png", alt: "" }), "La Baronessa"),
+      h("span", { class: "ts-livello" }, t.livello?.nome ?? ""),
+    ),
+    nome ? h("div", { class: "ts-nome" }, nome) : null,
+    h("div", { class: "ts-sotto" }, testoSpese(t.livello?.spese12Mesi ?? 0)),
+    h(
+      "div",
+      { class: "ts-timbri", role: "img", "aria-label": `${quante} timbri su ${TESSERA.timbriPerBuono}` },
+      piene.map((piena, i) => {
+        if (!piena && i === TESSERA.timbriPerBuono - 1) return h("span", { class: "ts-t premio" }, euro(TESSERA.buonoCent));
+        const k = nuove.indexOf(i);
+        return h(
+          "span",
+          { class: `ts-t${piena ? " pieno" : ""}${k >= 0 ? " nuovo" : ""}`, style: k >= 0 ? `animation-delay:${200 + k * 160}ms` : null },
+          piena ? icona(SVG.goccia) : null,
+        );
+      }),
+    ),
+    h(
+      "div",
+      { class: "ts-manca" },
+      h("span", null, parti ? [parti[1], h("b", null, parti[2]), parti[3]] : testo),
+      h("span", { class: "ts-regola" }, `1 ogni ${euro(TESSERA.centPerTimbro)}`),
+    ),
+  );
+}
+
+/** «Aggiungi uno scontrino»: apre la fotocamera (apriScontrino). */
+function tastoScontrino(inVerifica) {
+  return [
+    h(
+      "button",
+      { class: "ts-scontrino", type: "button", onclick: () => apriScontrino() },
+      h("span", { class: "ts-ic" }, icona(SVG.fotocamera)),
+      h("span", null, "Aggiungi uno scontrino", h("small", null, "Fotografi lo scontrino della spesa in negozio")),
+    ),
+    inVerifica > 0
+      ? h("p", { class: "ts-nota" }, inVerifica === 1 ? "1 scontrino in verifica: lo stiamo controllando." : `${inVerifica} scontrini in verifica: li stiamo controllando.`)
+      : null,
+  ];
+}
+
+// ------------------------------------------------------------------ scontrino in foto
+// Nell'app: lettura sulla foto piena (Apple Vision, col suo orientamento), poi la copia da inviare: al massimo 2000 px,
+// JPEG 0.85, orientamento nei pixel, senza EXIF, al massimo 3 MB. Nel sito niente lettura: invio diretto, sempre in
+// verifica. Le righe lette restano qui: al server vanno solo i campi di corpoScontrino, mai nei log né in memoria.
+const LATO_SCONTRINO = 2000;
+const QUALITA_SCONTRINO = 0.85;
+const MAX_BYTE_SCONTRINO = 3145728; // come il server e l'archivio app-scontrini
+const FOTO_NON_SI_APRE = "Questa foto non si apre. Ne scatti un'altra.";
+let campoScontrino = null;
+// ogni foglio dello scontrino ha il suo numero: una risposta arrivata dopo la chiusura (o dopo «Rifaccia la foto») si ignora
+let giroScontrino = 0;
+
+/** Apre la fotocamera posteriore (un solo campo file, riusato: il valore si azzera a ogni scelta). */
+function apriScontrino() {
+  if (!campoScontrino) {
+    campoScontrino = h("input", {
+      type: "file", accept: "image/jpeg,image/*", capture: "environment", class: "nascosto", tabindex: "-1", "aria-hidden": "true",
+      onchange: (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (f) scontrinoScelto(f);
+      },
+    });
+    document.body.append(campoScontrino);
+  }
+  campoScontrino.click();
+}
+
+/** Byte in base64 standard, a pezzi (una foto di qualche MB non passa intera per String.fromCharCode). */
+function base64Di(byte) {
+  let bin = "";
+  for (let i = 0; i < byte.length; i += 0x8000) bin += String.fromCharCode.apply(null, byte.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * La copia da inviare: lato lungo al massimo 2000 px (mai ingrandita), JPEG 0.85 senza EXIF; sopra 3 MB scende la
+ * qualità e poi il lato. Il disegno sul canvas mette l'orientamento della foto nei pixel.
+ */
+async function copiaScontrino(file) {
+  const sorgente = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => no(new Error(FOTO_NON_SI_APRE));
+      i.src = sorgente;
+    });
+    let lato = LATO_SCONTRINO;
+    let qualita = QUALITA_SCONTRINO;
+    for (;;) {
+      const k = Math.min(1, lato / Math.max(img.naturalWidth, img.naturalHeight));
+      const tela = document.createElement("canvas");
+      tela.width = Math.max(1, Math.round(img.naturalWidth * k));
+      tela.height = Math.max(1, Math.round(img.naturalHeight * k));
+      tela.getContext("2d").drawImage(img, 0, 0, tela.width, tela.height);
+      const blob = await new Promise((ok) => tela.toBlob((b) => ok(b), "image/jpeg", qualita));
+      if (!blob) throw new Error(FOTO_NON_SI_APRE);
+      const byte = senzaExif(new Uint8Array(await blob.arrayBuffer()));
+      if (byte[0] !== 0xff || byte[1] !== 0xd8 || byte[2] !== 0xff) throw new Error(FOTO_NON_SI_APRE);
+      if (byte.length <= MAX_BYTE_SCONTRINO) return { b64: base64Di(byte), url: URL.createObjectURL(new Blob([byte], { type: "image/jpeg" })) };
+      if (qualita > 0.65) qualita = Math.round((qualita - 0.1) * 100) / 100;
+      else if (lato > 1000) lato = Math.round(lato * 0.8);
+      else throw new Error("La foto resta troppo pesante. Ne scatti un'altra più vicina allo scontrino.");
+    }
+  } finally {
+    URL.revokeObjectURL(sorgente);
+  }
+}
+
+/** Nell'app: righe lette da Vision sul file originale (con il suo EXIF), poi i campi. Null se la lettura non riesce. */
+async function leggiFoto(file) {
+  if (!NATIVA) return null;
+  try {
+    const righe = await leggiScontrinoNativo(base64Di(new Uint8Array(await file.arrayBuffer())));
+    return righe ? leggiScontrino(righe) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Foglio dello scontrino: maniglia, titolo e corpo; il tocco sul velo, × ed Esc lo chiudono. */
+function foglioScontrino(titolo, ...corpo) {
+  const velo = h(
+    "div",
+    { class: "velo", onclick: (e) => e.target === velo && chiudiFoglio() },
+    h(
+      "div",
+      { class: "foglio ts-foglio", role: "dialog", "aria-modal": "true", "aria-labelledby": "titolo-sc" },
+      h("div", { class: "maniglia" }),
+      h("h2", { id: "titolo-sc" }, titolo),
+      corpo,
+    ),
+  );
+  sovra.replaceChildren(velo);
+  return velo;
+}
+
+function fotoLetta(url, leggendo) {
+  return h(
+    "div",
+    { class: `ts-foto${leggendo ? " leggo" : ""}` },
+    url ? h("img", { src: url, alt: "Foto dello scontrino" }) : null,
+    h("span", { class: "ts-scan", "aria-hidden": "true" }),
+  );
+}
+
+async function scontrinoScelto(file) {
+  chiudiFoglio();
+  const giro = ++giroScontrino;
+  const urls = [];
+  pulisciSovra = () => {
+    giroScontrino++;
+    for (const u of urls) URL.revokeObjectURL(u);
+  };
+  const vivo = () => giro === giroScontrino;
+  const subito = URL.createObjectURL(file);
+  urls.push(subito);
+  foglioScontrino(
+    NATIVA ? "Leggo lo scontrino…" : "Invio lo scontrino…",
+    fotoLetta(subito, true),
+    h("p", { class: "ts-attesa", role: "status" }, NATIVA ? "Un attimo: lo leggiamo sul telefono." : "Un attimo: lo stiamo caricando."),
+  );
+  const [letto, copia] = await Promise.all([leggiFoto(file), copiaScontrino(file).catch((e) => e)]);
+  if (!vivo()) {
+    if (!(copia instanceof Error)) URL.revokeObjectURL(copia.url);
+    return;
+  }
+  if (copia instanceof Error) {
+    mostraEsito({ tipo: "errore", titolo: "Lo scontrino non è partito", testo: copia.message || FOTO_NON_SI_APRE }, giro);
+    return;
+  }
+  urls.push(copia.url);
+  const invia = unaVolta(() => api.scontrino(corpoScontrino(letto, NATIVA, copia.b64)));
+  const spedisci = async (bottone) => {
+    if (bottone) {
+      bottone.disabled = true;
+      bottone.textContent = "Invio…";
+    }
+    const r = await invia();
+    if (!vivo()) return;
+    mostraEsito(testoEsito(r), giro);
+    if (r.ok) caricaTessera();
+  };
+  // nel sito niente lettura: si invia subito, lo scontrino va sempre in verifica
+  if (!NATIVA) {
+    spedisci(null);
+    return;
+  }
+  mostraLettura(anteprimaLettura(letto, new Date()), copia.url, spedisci);
+}
+
+/** «Ecco cosa abbiamo letto»: foto, dati letti, timbri attesi o avviso, «Aggiunga i timbri» e «Rifaccia la foto». */
+function mostraLettura(a, url, spedisci) {
+  const nomeNegozio = typeof S.negozio?.nome === "string" && S.negozio.nome ? S.negozio.nome : null;
+  const tessere = [...a.righe];
+  // il negozio è quello della tessera (dal server), mai letto dallo scontrino
+  if (nomeNegozio) tessere.splice(2, 0, ["Negozio", nomeNegozio]);
+  const conTimbri = a.timbri > 0 && !a.avviso;
+  const tasto = a.inviabile
+    ? h("button", { class: "bott s", type: "button", onclick: (e) => spedisci(e.currentTarget) }, conTimbri ? "Aggiunga i timbri" : "Invia lo scontrino")
+    : null;
+  foglioScontrino(
+    "Ecco cosa abbiamo letto",
+    fotoLetta(url, false),
+    h("div", { class: "ts-letti" }, tessere.map(([e, v]) => h("div", null, h("small", null, e), h("b", null, v)))),
+    conTimbri
+      ? h(
+        "div",
+        { class: "ts-esito" },
+        h("span", { class: "ts-piu" }, `+${a.timbri}`),
+        h("span", null, a.timbri === 1 ? "timbro sulla sua tessera" : "timbri sulla sua tessera",
+          h("small", null, `1 timbro ogni ${euro(TESSERA.centPerTimbro)} di spesa`)),
+      )
+      : null,
+    a.avviso ? h("div", { class: "avv ts-avviso" }, h("i", { class: "ic" }, "!"), h("div", null, h("strong", null, a.avviso))) : null,
+    tasto,
+    h("button", { class: "bott ts-rifai", type: "button", onclick: () => apriScontrino() }, "Rifaccia la foto"),
+  );
+  (tasto ?? sovra.querySelector(".ts-rifai"))?.focus({ preventScroll: true });
+}
+
+/** Esito dopo l'invio: accettato, in verifica, rifiutato o errore (con «Rifaccia la foto» se non è partito). */
+function mostraEsito(e, giro) {
+  if (giro !== giroScontrino) return;
+  const chiudi = h("button", { class: "bott s", type: "button", onclick: () => chiudiFoglio() }, "Chiudi");
+  foglioScontrino(
+    e.titolo,
+    h("div", { class: `ts-fine ${e.tipo}` }, h("p", { role: "status" }, e.testo)),
+    chiudi,
+    e.tipo === "errore" || e.tipo === "rifiutato"
+      ? h("button", { class: "bott ts-rifai", type: "button", onclick: () => apriScontrino() }, "Rifaccia la foto")
+      : null,
+  );
+  chiudi.focus({ preventScroll: true });
+}
+
+function bloccoBuoni(buoni) {
+  const attivi = (Array.isArray(buoni) ? buoni : []).filter((b) => b && b.stato === "attivo");
+  const adesso = new Date();
+  const righe = attivi.map((b) => {
+    const dentro = [
+      h("span", { class: `ts-valore${typeof b.valoreCent === "number" ? "" : " omaggio"}` }, valoreBuono(b)),
+      h("span", { class: "ts-bt" }, h("b", null, titoloBuono(b)), h("small", null, dettaglioBuono(b, adesso))),
+    ];
+    // un buono scelto in un ordine aperto non si usa in cassa: niente codice grande
+    return b.inOrdine
+      ? h("div", { class: "ts-buono" }, dentro)
+      : h("button", { class: "ts-buono", type: "button", onclick: () => apriBuono(b) }, dentro, h("span", { class: "ts-freccia", "aria-hidden": "true" }, "›"));
+  });
+  return h(
+    "div",
+    { class: "ts-blocco" },
+    h("h3", null, "I suoi buoni", attivi.length ? h("small", null, attivi.length === 1 ? "1 attivo" : `${attivi.length} attivi`) : null),
+    righe.length
+      ? righe
+      : h("p", { class: "ts-testo" }, `Nessun buono attivo. Al decimo timbro arriva un buono da ${euro(TESSERA.buonoCent)}.`),
+  );
+}
+
+/** Buono a tutto schermo: codice grande su bianco e luminosità al massimo, rimessa com'era a ogni chiusura. */
+function apriBuono(b) {
+  chiudiFoglio();
+  const chiudi = h("button", { class: "ts-chiudi", type: "button", "aria-label": "Chiuda il buono", onclick: () => chiudiFoglio() }, "×");
+  const vista = h(
+    "div",
+    { class: "ts-grande", role: "dialog", "aria-modal": "true", "aria-label": `${titoloBuono(b)}, codice ${b.codice}` },
+    chiudi,
+    h("span", { class: "ts-et" }, titoloBuono(b)),
+    h("div", { class: `ts-cifra${typeof b.valoreCent === "number" ? "" : " omaggio"}` }, valoreBuono(b)),
+    h("div", { class: "ts-cod" }, b.codice),
+    h(
+      "p",
+      null,
+      "Lo mostri in cassa: lo segniamo come usato.",
+      h("br"),
+      `Vale fino al ${dataBreve(b.scade)}, con una spesa di almeno ${euro(b.minimoCent)}.`,
+      b.soloPrimaSpesa ? [h("br"), "Vale solo sulla prima spesa."] : null,
+    ),
+    NATIVA ? h("p", { class: "ts-luce" }, "Schermo alla massima luminosità") : null,
+  );
+  sovra.replaceChildren(vista);
+  luminositaMassima(true);
+  // × , Esc e il cambio di schermo passano tutti da chiudiFoglio
+  pulisciSovra = () => {
+    luminositaMassima(false);
+  };
+  chiudi.focus({ preventScroll: true });
+}
+
+function bloccoAmico(t) {
+  const a = t.amico ?? {};
+  let riga;
+  if (t.provvisorio) riga = h("p", { class: "ts-testo" }, PRIMA_CONFERMI);
+  else if (typeof a.codice !== "string" || !a.codice) riga = h("p", { class: "ts-testo" }, "Il suo codice amico arriva fra poco.");
+  else {
+    const url = linkInvito(a.codice, typeof a.link === "string" && a.link ? a.link : null);
+    riga = h(
+      "div",
+      { class: "ts-amico" },
+      h("span", { class: "ts-codice", "aria-label": `Codice amico ${a.codice.split("").join(" ")}` }, a.codice),
+      h("span", { class: "ts-premiati" }, testoPremiati(a.premiati ?? 0)),
+      h("a", { class: "ts-wa", href: url, target: "_blank", rel: "noopener noreferrer", onclick: apriNellApp(url) }, "Invita su WhatsApp"),
+    );
+  }
+  return h(
+    "div",
+    { class: "ts-blocco" },
+    h("h3", null, "Porta un amico", h("small", null, `${euro(TESSERA.amicoCent)} a testa`)),
+    riga,
+  );
+}
+
+function bloccoLivello(t) {
+  const l = t.livello ?? {};
+  const m = t.medaglie ?? {};
+  const medaglia = (acceso, titolo, sotto) =>
+    h("li", { class: `ts-medaglia${acceso ? " on" : ""}` }, h("i", { "aria-hidden": "true" }, icona(SVG.medaglia)),
+      h("span", null, h("b", null, titolo), h("small", null, acceso ? "Conquistata" : sotto)));
+  return h(
+    "div",
+    { class: "ts-blocco" },
+    h("h3", null, "Livello e medaglie", l.nome ? h("small", null, l.nome) : null),
+    h("p", { class: "ts-testo" }, testoProssimo(l.prossimo)),
+    h("p", { class: "ts-testo piccolo" }, (l.numero ?? 1) >= 2
+      ? "Vede le offerte nuove un'ora prima degli altri."
+      : "Da «Amico della Baronessa» vedrà le offerte nuove un'ora prima."),
+    h(
+      "ul",
+      { class: "ts-medaglie" },
+      medaglia(m.primaSpesa === true, "Prima spesa", "Con la prima spesa"),
+      medaglia(m.cinqueSettimane === true, "Cinque settimane", "Una spesa a settimana"),
+    ),
+  );
+}
+
+function bloccoCompleanno(t) {
+  const blocco = h("div", { class: "ts-blocco" }, h("h3", null, "Compleanno"));
+  const c = t.compleanno;
+  if (c && c.giorno && c.mese) {
+    blocco.append(
+      h("p", { class: "ts-testo" }, `Il ${c.giorno} ${MESI_COMPLEANNO[c.mese - 1] ?? ""}: quel giorno le regaliamo un vassoio di frutta.`),
+      h("p", { class: "ts-testo piccolo" }, "Per cambiarlo chieda in negozio."),
+    );
+    return blocco;
+  }
+  if (t.provvisorio) {
+    blocco.append(h("p", { class: "ts-testo" }, PRIMA_CONFERMI));
+    return blocco;
+  }
+  const opzione = (v, testo) => h("option", { value: String(v) }, testo);
+  const giorno = h("select", { "aria-label": "Giorno" }, opzione("", "Giorno"), Array.from({ length: 31 }, (_, i) => opzione(i + 1, String(i + 1))));
+  const mese = h("select", { "aria-label": "Mese" }, opzione("", "Mese"), MESI_COMPLEANNO.map((n, i) => opzione(i + 1, n)));
+  const msg = h("div", { "aria-live": "polite" });
+  const salva = h("button", {
+    class: "bott s",
+    type: "button",
+    onclick: async () => {
+      const g = Number(giorno.value), m = Number(mese.value);
+      if (!g || !m) return msg.replaceChildren(h("p", { class: "errore" }, "Scelga il giorno e il mese."));
+      if (g > GIORNI_MESE[m - 1]) return msg.replaceChildren(h("p", { class: "errore" }, "Questo giorno non c'è in quel mese."));
+      salva.disabled = true;
+      const r = await api.compleanno(g, m);
+      salva.disabled = false;
+      if (!r.ok) return msg.replaceChildren(h("p", { class: "errore" }, r.errore));
+      await caricaTessera();
+    },
+  }, "Salva");
+  blocco.append(
+    h("p", { class: "ts-testo" }, "Ci dice quando è il suo compleanno?"),
+    h("p", { class: "ts-testo piccolo" }, `Quel giorno le regaliamo un vassoio di frutta, con una spesa di almeno ${euro(TESSERA.minimoBuonoCent)}. Si scrive una volta sola.`),
+    h("div", { class: "ts-data" }, h("label", { class: "campo" }, giorno), h("label", { class: "campo" }, mese)),
+    salva,
+    msg,
+  );
+  return blocco;
+}
+
+function bloccoMovimenti(movimenti) {
+  const lista = Array.isArray(movimenti) ? movimenti.filter((m) => m && Number.isFinite(m.quanti)) : [];
+  return h(
+    "div",
+    { class: "ts-blocco" },
+    h("h3", null, "Movimenti"),
+    lista.length
+      ? h("ul", { class: "ts-mov" }, lista.map((m) => h("li", { class: m.quanti < 0 ? "meno" : null }, h("span", null, testoMovimento(m)), h("small", null, dataBreve(m.creato)))))
+      : h("p", { class: "ts-testo" }, "Ancora nessun movimento: i timbri arrivano con la spesa."),
+  );
+}
+
 // ------------------------------------------------------------------ avvio
-const SCHERMI = { inizio, ordina, offerte, carrello, consegna, conferma, ordine, profilo, negozio: schermoNegozio };
+const SCHERMI = { inizio, ordina, offerte, carrello, consegna, conferma, ordine, profilo, negozio: schermoNegozio, tessera: schermoTessera };
 
 /** Solo in locale con ?demo=1: cliente di prova del server finto, un ordine e un carrello pieno. */
 async function preparaDemo() {
@@ -2743,6 +3433,8 @@ async function avvia() {
   // aperta direttamente su #negozio: la prima lettura è partita prima della chiave (o della scelta del negozio)
   // (se quella prima lettura è ancora in corso, si aspetta che finisca e si rilegge)
   if (schermoCorrente() === "negozio") (sezioneInCorso ?? Promise.resolve()).then(() => caricaSezione());
+  // aperta direttamente su #tessera: la prima lettura poteva partire prima della chiave (o di quella di prova)
+  if (schermoCorrente() === "tessera" && tesseraQui()) (tesseraInCorso ?? Promise.resolve()).then(() => caricaTessera());
   // consenso rimasto da salvare (rete giù all'ultimo sì): si riprova a ogni apertura, senza chiedere il permesso
   riprovaConsensoSalvato();
   if (schermoCorrente() === "ordine") timer ??= setInterval(aggiornaOrdine, 30000);
@@ -2756,6 +3448,7 @@ document.addEventListener("visibilitychange", () => {
   const ora = schermoCorrente();
   if (ora !== "consegna" && ora !== "profilo") rileggiCatalogo();
   if (schermoCorrente() === "negozio") caricaSezione();
+  if (schermoCorrente() === "tessera" && tesseraQui()) caricaTessera();
 });
 
 // il service worker non serve in locale con ?api= (la cache confonderebbe le prove)

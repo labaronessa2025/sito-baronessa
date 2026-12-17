@@ -193,3 +193,42 @@ export async function allaNotifica(fn, win = globalThis) {
     // senza ascoltatore il tocco apre comunque l'app
   }
 }
+
+// Telefono stampato sullo scontrino: stessa regola di strumenti/ocr-righe.swift e del plugin (TEL, o un gruppo a sé di
+// 9-10 cifre che inizia per 3). Il plugin scarta già queste righe; qui è una seconda rete, mai inoltrate oltre.
+const RIGA_TELEFONO = /(^|\D)3\d{8,9}(\D|$)/;
+/** @param {any} r */
+const conTelefono = (r) => typeof r?.testo === "string" && (r.testo.toUpperCase().includes("TEL") || RIGA_TELEFONO.test(r.testo));
+
+/**
+ * Legge lo scontrino con il plugin LettoreScontrino (Apple Vision sul telefono, sulla foto piena col suo orientamento).
+ * Torna le righe `{ testo, x, y, w, h, angoli }` come strumenti/ocr-righe.swift (angoli tl, tr, br, bl), senza le righe
+ * col telefono. `null` fuori dall'app, senza plugin, senza foto, o se la lettura fallisce («illeggibile»): in tutti
+ * questi casi lo scontrino si invia senza dati e va in verifica. Una foto senza testo dà `[]`. Mai eccezioni.
+ * @param {string} jpegBase64 @param {any} [win] @returns {Promise<any[] | null>}
+ */
+export async function leggiScontrinoNativo(jpegBase64, win = globalThis) {
+  if (!nativa(win) || typeof jpegBase64 !== "string" || !jpegBase64) return null;
+  const p = plugin(win, "LettoreScontrino");
+  if (!p) return null;
+  try {
+    const r = await p.leggi({ jpeg: jpegBase64 });
+    return Array.isArray(r?.righe) ? r.righe.filter((/** @type {any} */ x) => !conTelefono(x)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Nell'app porta la luminosità al massimo (true) o la rimette com'era (false), per mostrare il codice di un buono.
+ * Nel sito non fa nulla. Mai eccezioni. @param {boolean} si @param {any} [win]
+ */
+export async function luminositaMassima(si, win = globalThis) {
+  if (!nativa(win)) return;
+  try {
+    const p = plugin(win, "LettoreScontrino");
+    if (p) await p.luminosita({ massima: si === true });
+  } catch {
+    // la luminosità è solo una comodità
+  }
+}

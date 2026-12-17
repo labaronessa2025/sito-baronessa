@@ -206,9 +206,11 @@ export function testoMinimo(comune, minimoCent, mancaCent) {
 }
 
 /**
- * Corpo di POST /ordine. Indirizzo e comune solo per la consegna.
+ * Corpo di POST /ordine. Indirizzo e comune solo per la consegna; `buonoId` solo se il cliente ha scelto un buono
+ * della tessera (uno solo).
  * @param {Record<string, any>} carrello
- * @param {{ idem: string; modalita: string; data: string; fascia: string; indirizzo?: string; comune?: string; pagamento: string; note?: string }} dati
+ * @param {{ idem: string; modalita: string; data: string; fascia: string; indirizzo?: string; comune?: string; pagamento: string; note?: string;
+ *   buonoId?: string | null }} dati
  */
 export function corpoOrdine(carrello, dati) {
   /** @type {Record<string, unknown>} */
@@ -219,6 +221,7 @@ export function corpoOrdine(carrello, dati) {
   }
   corpo.pagamento = dati.pagamento;
   corpo.note = (dati.note ?? "").trim();
+  if (typeof dati.buonoId === "string" && dati.buonoId !== "") corpo.buonoId = dati.buonoId;
   // le righe a pezzi mandano i pezzi: i kg stimati li calcola il server dal peso medio
   corpo.righe = Object.entries(carrello).map(([prodottoId, v]) => ({
     prodottoId,

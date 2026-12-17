@@ -11,6 +11,7 @@ html{-webkit-text-size-adjust:100%;background:var(--notte)}
 body{min-height:100vh;min-height:100dvh;background:var(--notte);font-family:Figtree,system-ui,sans-serif;color:var(--inch);overflow-x:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer;touch-action:manipulation}
+html{touch-action:manipulation}
 a{color:inherit;text-decoration:none}
 img{max-width:100%}
 h1,h2,h3,h4,h5,.d{font-family:Bricolage,system-ui,sans-serif}
@@ -73,6 +74,9 @@ h1,h2,h3,h4,h5,.d{font-family:Bricolage,system-ui,sans-serif}
 .t4.banco:before{content:"";position:absolute;inset:0;background:url(img/banco.jpg) 30% 22%/250% auto}
 .t4:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0000 35%,#031207e6)}
 .t4>*{z-index:2}
+/* Tessera spenta nel negozio (Task 19): tre riquadri, il Negozio prende tutta la riga */
+.tasto.largo{grid-column:1/-1;min-height:150px}
+.t4.banco.largo:before{background-size:cover;background-position:50% 30%}
 .scelta .eroe{padding-top:30px}
 .scelta .eroe p{max-width:320px}
 .negozi{position:relative;z-index:6;display:flex;flex-direction:column;gap:14px;padding:26px 20px 0}
@@ -505,3 +509,116 @@ body.semplice .apertura.aperto i,body.semplice .pallino,body.semplice .pallino:b
 .ricetta-st:active{transform:scale(.97)}
 @keyframes sale-st{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.ricetta-st{animation:none}}
+
+/* Tessera (anteprima approvata il 16/12, schermata 1 e buono grande): classi ts- per non toccare il resto dell'app */
+.tessera{position:relative;padding-bottom:calc(40px + var(--basso));min-height:100dvh}
+.tessera .testa h2{font-size:30px;font-weight:800}
+.ts-corpo{position:relative;z-index:5;padding:14px 16px 0;display:flex;flex-direction:column;gap:14px}
+.ts-carta{position:relative;border-radius:26px;padding:18px 18px 16px;color:#fff;overflow:hidden;background:linear-gradient(135deg,#1e6b34 0%,#123f20 55%,#0b2a15 100%);border:1px solid #c6ec4f55;box-shadow:0 22px 50px #000a,inset 0 1px 0 #ffffff33}
+.ts-carta:before{content:"";position:absolute;inset:-40% -20% auto auto;width:300px;height:300px;background:radial-gradient(circle,#c6ec4f44,transparent 65%);pointer-events:none}
+.ts-carta:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,#ffffff22 45%,transparent 60%);pointer-events:none}
+.ts-r1{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;position:relative}
+.ts-marchio{display:flex;align-items:center;gap:8px;font:700 12px Figtree;letter-spacing:.14em;text-transform:uppercase;opacity:.85}
+.ts-marchio img{width:26px;height:26px;border-radius:50%;background:#fff;object-fit:contain;flex:none}
+.ts-livello{font:800 10px Figtree;letter-spacing:.03em;white-space:nowrap;text-transform:uppercase;background:var(--lime2);color:#0b2a13;padding:6px 10px;border-radius:999px;text-align:left}
+.ts-nome{font:800 26px Bricolage;margin:14px 0 2px;position:relative;overflow-wrap:anywhere}
+.ts-sotto{font:500 14px Figtree;opacity:.8;position:relative}
+.ts-r1+.ts-sotto{margin-top:14px}
+.ts-timbri{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:16px 0 12px;position:relative}
+.ts-t{aspect-ratio:1;border-radius:50%;border:2px dashed #ffffff44;display:grid;place-items:center}
+.ts-t.pieno{border:0;background:radial-gradient(circle at 35% 30%,#e4ff8a,#94c11f 70%);box-shadow:0 4px 14px #94c11f66,inset 0 -3px 6px #0003}
+.ts-t svg{width:62%;height:62%}
+.ts-t.nuovo{box-shadow:0 0 0 4px #c6ec4f55,0 0 28px #c6ec4fcc;animation:timbro .7s cubic-bezier(.2,.8,.2,1.2) backwards}
+@keyframes timbro{0%{transform:scale(.3) rotate(-25deg);opacity:0}60%{transform:scale(1.15) rotate(6deg);opacity:1}100%{transform:none}}
+.ts-t.premio{border:2px dashed #f07a2b99;color:#ffb27a;font:800 14px Figtree}
+.ts-manca{position:relative;font:600 14px Figtree;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ts-manca b{color:var(--lime2)}
+.ts-regola{opacity:.7;white-space:nowrap}
+.ts-scontrino{display:flex;align-items:center;gap:12px;width:100%;padding:14px 16px;border-radius:20px;background:var(--lime2);color:#0b2a13;font:800 17px Figtree;box-shadow:0 10px 30px #0008;text-align:left}
+.ts-scontrino .ts-ic{width:44px;height:44px;border-radius:14px;background:#0b2a13;color:var(--lime2);display:grid;place-items:center;flex:none}
+.ts-scontrino>span:last-child{display:flex;flex-direction:column}
+.ts-scontrino small{font:600 13px Figtree;opacity:.75}
+.ts-nota{margin-top:-6px;padding:0 6px;color:#ffffffc0;font:600 13px/1.35 Figtree}
+.ts-blocco{background:var(--crema);border-radius:22px;padding:14px 16px;box-shadow:0 10px 30px #0006}
+.ts-blocco h3{font-size:18px;font-weight:800;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ts-blocco h3 small{font:600 13px Figtree;color:var(--muto);text-align:right}
+.ts-testo{font:500 14.5px/1.4 Figtree;color:var(--inch)}
+.ts-testo.piccolo{font-size:13px;color:var(--muto);margin-top:4px}
+.ts-vuota .bott{margin-top:14px}
+.ts-buono{display:flex;align-items:center;gap:12px;width:100%;padding:10px 0;border-top:1px solid #0001;text-align:left}
+.ts-blocco h3+.ts-buono{border-top:0}
+.ts-valore{width:58px;height:44px;border-radius:12px;background:var(--bosco);color:var(--lime2);display:grid;place-items:center;font:800 18px Bricolage;flex:none}
+.ts-valore.omaggio{background:var(--arancio);color:#fff;font:800 12px/1.1 Bricolage;text-align:center;padding:2px 4px}
+.ts-bt{flex:1;min-width:0}
+.ts-bt b{display:block;font:700 15px Figtree}
+.ts-bt small{color:var(--muto);font:500 13px Figtree}
+.ts-freccia{font:800 22px Figtree;color:var(--verde);flex:none}
+.ts-amico{display:flex;align-items:center;gap:12px}
+.ts-codice{font:800 20px Bricolage;letter-spacing:.12em;background:var(--carta);padding:6px 12px;border-radius:12px;flex:none}
+.ts-premiati{font:500 13px/1.3 Figtree;color:var(--muto);min-width:0}
+.ts-wa{margin-left:auto;background:#1fa855;color:#fff;font:700 14px/1.2 Figtree;padding:10px 14px;border-radius:14px;flex:none;max-width:132px}
+.ts-medaglie{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.ts-medaglia{display:flex;align-items:center;gap:10px;background:var(--carta);border-radius:14px;padding:10px;color:var(--muto)}
+.ts-medaglia i{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none;background:#dfe6d2;color:#9aa59c}
+.ts-medaglia b{display:block;font:700 13.5px Figtree;color:var(--inch)}
+.ts-medaglia small{font:500 12px/1.3 Figtree}
+.ts-medaglia.on i{background:radial-gradient(circle at 35% 30%,#e4ff8a,#94c11f 70%);color:#0b2a13;box-shadow:0 4px 12px #94c11f77}
+.ts-data{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin:10px 0}
+.ts-blocco .bott+div p{margin-top:10px}
+.ts-mov{list-style:none}
+.ts-mov li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-top:1px solid #0001;font:600 14px/1.35 Figtree}
+.ts-mov li:first-child{border-top:0}
+.ts-mov li small{font:500 12.5px Figtree;color:var(--muto);white-space:nowrap}
+.ts-mov li.meno span{color:var(--muto)}
+.ts-grande{position:fixed;inset:0;z-index:60;background:radial-gradient(500px 400px at 50% 30%,#2a7d3f,#0b2a15);color:#fff;display:flex;flex-direction:column;align-items:center;padding:calc(110px + var(--alto)) 28px calc(40px + var(--basso));text-align:center;overflow-y:auto}
+.ts-chiudi{position:absolute;top:calc(28px + var(--alto));left:20px;width:42px;height:42px;border-radius:50%;background:#ffffff1a;border:1px solid #ffffff22;display:grid;place-items:center;font:700 22px Figtree;color:#fff}
+.ts-et{font:800 11px Figtree;letter-spacing:.06em;text-transform:uppercase;background:var(--lime2);color:#0b2a13;padding:6px 10px;border-radius:999px;margin-bottom:22px}
+.ts-cifra{font:800 110px/1 Bricolage;color:var(--lime2);text-shadow:0 10px 40px #c6ec4f55}
+.ts-cifra.omaggio{font-size:48px;line-height:1.05;max-width:320px}
+.ts-cod{margin:26px 0 10px;background:#fff;color:#0b2a13;border-radius:22px;padding:18px 26px;font:800 42px Bricolage;letter-spacing:.18em;user-select:all}
+.ts-grande p{font:500 16px/1.45 Figtree;opacity:.85;max-width:300px}
+.ts-grande .ts-luce{margin-top:auto;padding-top:20px;font-size:14px;opacity:.6}
+@media (max-width:370px){.ts-cod{font-size:36px;padding:16px 18px}.ts-cifra{font-size:92px}.ts-amico{flex-wrap:wrap}.ts-wa{max-width:none}}
+/* scontrino in foto (anteprima approvata, schermata 2): foglio con foto, dati letti, timbri attesi */
+.velo .ts-foglio{max-height:calc(100dvh - var(--alto) - 24px);overflow-y:auto}
+.ts-foglio h2{font:800 24px Bricolage;letter-spacing:-.01em;margin-bottom:12px}
+.ts-foto{position:relative;height:250px;border-radius:18px;overflow:hidden;background:var(--carta);box-shadow:inset 0 0 0 1px #0001}
+.ts-foto img{width:100%;height:100%;object-fit:cover;object-position:center 30%;display:block}
+.ts-scan{position:absolute;left:0;right:0;top:56%;height:3px;background:var(--lime);box-shadow:0 0 18px 6px #c6ec4fbb}
+.ts-foto.leggo .ts-scan{animation:scansione 1.6s ease-in-out infinite alternate}
+.ts-foto:not(.leggo) .ts-scan{display:none}
+@keyframes scansione{from{top:8%}to{top:92%}}
+.velo .ts-attesa{margin:14px 0 4px}
+.ts-letti{margin:14px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ts-letti div{background:var(--carta);border-radius:14px;padding:10px 12px;min-width:0}
+.ts-letti small{display:block;color:var(--muto);font:600 12px Figtree;text-transform:uppercase;letter-spacing:.05em}
+.ts-letti b{font:800 17px Figtree;overflow-wrap:anywhere}
+.ts-esito{display:flex;align-items:center;gap:12px;background:var(--bosco);color:#fff;border-radius:18px;padding:12px 14px;margin-bottom:14px;font:500 16px/1.3 Figtree}
+.ts-esito>span:last-child{display:flex;flex-direction:column}
+.ts-esito small{font:500 14px Figtree;opacity:.75}
+.ts-piu{font:800 26px Bricolage;color:var(--lime2)}
+.ts-avviso{margin-bottom:14px;box-shadow:none;border:1.5px solid #f07a2b55}
+.ts-foglio .bott.s{background:var(--verde)}
+.velo .bott.ts-rifai{background:transparent;color:var(--verde);border:2px solid #1e6b3433;margin-top:10px}
+.ts-fine p{font:600 16px/1.45 Figtree;color:var(--inch)}
+.ts-fine.accettato p,.ts-fine.verifica p{color:var(--bosco)}
+body.semplice .ts-scan{box-shadow:none}
+body.semplice .ts-foto.leggo .ts-scan{animation:none}
+@media (prefers-reduced-motion:reduce){.ts-foto.leggo .ts-scan{animation:none}}
+body.semplice .ts-carta,body.semplice .ts-scontrino,body.semplice .ts-blocco,body.semplice .ts-t.pieno,body.semplice .ts-medaglia.on i{box-shadow:none}
+body.semplice .ts-carta:before,body.semplice .ts-carta:after{display:none}
+body.semplice .ts-cifra{text-shadow:none}
+body.semplice .ts-bt b,body.semplice .ts-mov li{font-size:16px}
+body.semplice .ts-bt small,body.semplice .ts-testo.piccolo,body.semplice .ts-premiati{font-size:14.5px}
+body.semplice .ts-t.nuovo{animation:none}
+@media (prefers-reduced-motion:reduce){.ts-t.nuovo{animation:none}}
+
+/* «Spenda la differenza» nel carrello e nel riepilogo (anteprima approvata il 16/12, schermata 4) */
+.avv-timbro{display:flex;gap:12px;align-items:center;background:linear-gradient(135deg,#fff6d8,#e9f7c2);border:1.5px solid var(--lime2);border-radius:18px;padding:12px 14px}
+.avv-timbro .mini{width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#e4ff8a,var(--lime) 70%);display:grid;place-items:center;flex:none;box-shadow:0 4px 12px #94c11f77}
+.avv-timbro .mini svg{width:20px;height:20px}
+.avv-timbro b{display:block;font:800 15px/1.3 Figtree}
+.avv-timbro small{display:block;color:var(--muto);font:500 13px/1.35 Figtree;margin-top:2px}
+body.semplice .avv-timbro .mini{box-shadow:none}
+body.semplice .avv-timbro b{font-size:16.5px}
+.scelta-buono{display:flex;flex-direction:column;gap:8px}
