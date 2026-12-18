@@ -277,6 +277,7 @@ export const MOTIVI_SCONTRINO = Object.freeze({
   altro_registratore: "Lo controlliamo in negozio e le diamo i timbri appena possibile.",
   sopra_100: "Per le spese sopra 100 € lo scontrino si controlla in negozio: le diamo i timbri appena possibile.",
   dal_sito: "Lo controlliamo al banco e le diamo i timbri appena possibile.",
+  attesa_controllo: "Scontrino ricevuto: lo controlliamo, i timbri arrivano entro un'ora.",
 });
 // motivo che il web non conosce (testo libero del controllo a posteriori, codici futuri): mai mostrato così com'è
 const RIFIUTO_IGNOTO = "Questo scontrino non dà timbri. Se ha dubbi, chieda in negozio.";
