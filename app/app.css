@@ -56,9 +56,9 @@ h1,h2,h3,h4,h5,.d{font-family:Bricolage,system-ui,sans-serif}
 .marchio{display:flex;align-items:center;gap:10px;min-width:0}
 .paese{display:inline-flex;align-items:center;gap:7px;border-radius:99px;padding:8px 13px;font:700 13px Figtree;color:#fff;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .paese i,.punto{width:8px;height:8px;border-radius:50%;background:var(--lime2);box-shadow:0 0 10px var(--lime2);flex:none}
-.fumetto{border-radius:22px 22px 22px 6px;padding:13px 15px;color:#fff;font:500 14.5px/1.35 Figtree;min-width:0}
-.fumetto b{color:var(--lime2);font-weight:700}
-.fumetto small{display:block;margin-top:7px;font:700 11.5px Figtree;color:#ffffffa0;letter-spacing:.06em;text-transform:uppercase}
+.nuvola{border-radius:22px 22px 22px 6px;padding:13px 15px;color:#fff;font:500 14.5px/1.35 Figtree;min-width:0}
+.nuvola b{color:var(--lime2);font-weight:700}
+.nuvola small{display:block;margin-top:7px;font:700 11.5px Figtree;color:#ffffffa0;letter-spacing:.06em;text-transform:uppercase}
 .griglia{position:relative;z-index:6;display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:22px 20px 0}
 .tasto{display:block;text-align:left;width:100%;min-height:196px;border-radius:30px;position:relative;overflow:hidden;padding:16px;color:#fff;box-shadow:0 22px 40px #0008,inset 0 1px 0 #ffffff40;transition:transform .18s}
 .tasto:active{transform:scale(.97)}
@@ -263,7 +263,7 @@ body.semplice .volto{box-shadow:0 0 0 3px var(--lime)}
 body.semplice .grana{display:none}
 body.semplice .scheda h4{font-size:16px}
 body.semplice .scheda .pz{font-size:20px}
-body.semplice .fumetto{font-size:16px}
+body.semplice .nuvola{font-size:16px}
 body.semplice .riga-c strong,body.semplice .fascia b{font-size:16.5px}
 body.semplice .chip{font-size:14.5px}
 body.semplice .bott{font-size:17px}

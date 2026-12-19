@@ -576,7 +576,7 @@ function inizio() {
       volto(),
       h(
         "div",
-        { class: "fumetto vetro" },
+        { class: "nuvola vetro" },
         nome ? ["Buongiorno ", h("b", null, nome), ". "] : [h("b", null, "Benvenuto."), " "],
         nome ? "Cosa le prepariamo oggi?" : invito(),
         h("small", null, S.negozio ? firmaSaluto(S.negozio) : "La Baronessa"),
